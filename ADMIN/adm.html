@@ -1228,6 +1228,14 @@
     </div>
 
 
+    <section class="card-form" id="verificadorMusical">
+        <h2>Identificação musical das rádios</h2>
+        <p>Verifica a compatibilidade com o player atual, sem interromper transmissões ou alterar cadastros.</p>
+        <button type="button" class="btn-salvar" id="btnVerificarMusical">VERIFICAR IDENTIFICAÇÃO MUSICAL</button>
+        <p id="progressoMusical" role="status" aria-live="polite"></p>
+        <div id="resultadoMusical" style="max-height:440px;overflow:auto"></div>
+    </section>
+
     <h2 style="margin-bottom:15px;">
         Rádios Cadastradas
     </h2>
@@ -5422,6 +5430,88 @@
         60000
     );
 
+
+
+    // Verificador somente leitura: usa os mesmos critérios do player experimental.
+    {
+        const botao = document.getElementById('btnVerificarMusical');
+        const progresso = document.getElementById('progressoMusical');
+        const resultados = document.getElementById('resultadoMusical');
+        const normalizar = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+        async function consultar(url) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 8000);
+            try {
+                const resposta = await fetch(url,{signal:controller.signal,credentials:'omit',cache:'no-store'});
+                if (!resposta.ok) throw Error('HTTP ' + resposta.status);
+                return await resposta.json();
+            } finally { clearTimeout(timeout); }
+        }
+        async function verificar(radio) {
+            let url;
+            try { url = new URL(radio.url); } catch { return ['indisponivel','URL inválida']; }
+            if (url.protocol !== 'https:') return ['indisponivel','O player atual exige HTTPS para consultar metadados.'];
+            let dados;
+            try { dados = await consultar(new URL('/status-json.xsl',url.origin)); }
+            catch { return ['indisponivel','Consulta Icecast inacessível (CORS, servidor, formato ou conexão).']; }
+            const raw = dados.icestats?.source;
+            const fontes = Array.isArray(raw) ? raw : raw ? [raw] : [];
+            const fonte = fontes.find(item => {
+                try { return new URL(item.listenurl).pathname === url.pathname; } catch { return false; }
+            });
+            if (!fonte) return ['indisponivel','Stream não encontrado no status Icecast.'];
+            const titulo = String(fonte.title || '').trim();
+            const artista = String(fonte.artist || '').trim();
+            const partes = artista ? [artista,titulo] : titulo.split(/\s+-\s+/);
+            if (partes.length !== 2 || !partes[0] || !partes[1]) return ['parcial','Servidor acessível, mas sem cantor e música separados neste momento.'];
+            const faixa = partes.join(' — ');
+            try {
+                const endpoint = new URL('https://itunes.apple.com/search');
+                endpoint.search = new URLSearchParams({term:partes.join(' '),entity:'song',limit:'15',country:'BR'});
+                const catalogo = await consultar(endpoint);
+                const match = catalogo.results?.find(item => normalizar(item.artistName) === normalizar(partes[0]) && normalizar(item.trackName) === normalizar(partes[1]));
+                if (match?.collectionName && match.artworkUrl100?.startsWith('https://')) return ['completo',faixa + ' | Álbum: ' + match.collectionName + ' | Capa localizada no catálogo.'];
+                return ['parcial',faixa + ' | Álbum ou capa não encontrados.'];
+            } catch { return ['parcial',faixa + ' | Catálogo inacessível.']; }
+        }
+        botao.addEventListener('click', async () => {
+            botao.disabled = true;
+            resultados.replaceChildren();
+            progresso.textContent = 'Carregando rádios cadastradas…';
+            try {
+                const snapshot = await get(ref(db,'radios_cadastradas'));
+                const radios = [];
+                snapshot.forEach(child => { radios.push(child.val() || {}); });
+                const totais = {completo:0,parcial:0,indisponivel:0};
+                let indice = 0, concluidas = 0;
+                const linhas = radios.map(radio => {
+                    const linha = document.createElement('div');
+                    linha.style.cssText = 'padding:10px 4px;border-bottom:1px solid #64748b;overflow-wrap:anywhere';
+                    const nome = document.createElement('strong');
+                    nome.textContent = radio.nome || 'Rádio sem nome';
+                    const detalhe = document.createElement('div');
+                    detalhe.textContent = 'Aguardando teste…';
+                    linha.append(nome,detalhe); resultados.append(linha);
+                    return detalhe;
+                });
+                async function worker() {
+                    while (indice < radios.length) {
+                        const i = indice++;
+                        let resultado;
+                        try { resultado = await verificar(radios[i]); }
+                        catch { resultado = ['indisponivel','Não foi possível concluir o teste.']; }
+                        const [tipo, detalhe] = resultado;
+                        totais[tipo]++;
+                        linhas[i].textContent = ({completo:'🟢 Completo',parcial:'🟡 Parcial',indisponivel:'🔴 Inacessível'})[tipo] + ' — ' + detalhe;
+                        progresso.textContent = (++concluidas) + '/' + radios.length + ' verificadas | Completas: ' + totais.completo + ' | Parciais: ' + totais.parcial + ' | Inacessíveis: ' + totais.indisponivel;
+                    }
+                }
+                await Promise.all(Array.from({length:Math.min(3,radios.length)},worker));
+                if (!radios.length) progresso.textContent = 'Nenhuma rádio cadastrada.';
+            } catch { progresso.textContent = 'Não foi possível carregar as rádios. Verifique sua conexão e acesso administrativo.'; }
+            finally { botao.disabled = false; }
+        });
+    }
 
 </script>
 
