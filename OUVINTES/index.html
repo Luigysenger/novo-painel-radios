@@ -2173,6 +2173,7 @@
     </div>
 
     <audio id="audioStreaming" preload="none"></audio>
+    <script src="./ludizam.js?v=1"></script>
     <script>
     (() => {
         const audio = document.getElementById('audioStreaming');
@@ -2263,17 +2264,23 @@
             if (g !== generation || audio.paused) return;
             controller = new AbortController();
             const signal = controller.signal;
-            const timeout = setTimeout(() => controller.abort(), 22000);
+            const timeout = setTimeout(() => controller.abort(), 45000);
             try {
                 const url = new URL(source);
                 if (url.protocol !== 'https:') throw Error('unsupported');
-                const parts = await buscarFaixaMusical(url, signal);
+                let parts = await buscarFaixaMusical(url, signal);
+                let ludizamMatch = null;
+                if (!parts && !signal.aborted && window.Ludizam) {
+                    ludizamMatch = await window.Ludizam.recognize(source,signal);
+                    if (ludizamMatch) parts = [ludizamMatch.artist,ludizamMatch.title];
+                }
                 if (g !== generation || audio.paused) return;
                 if (!parts) { clear(); return; }
                 const key = parts.join(' — ');
                 if (last === key) return;
                 clear(); last = key; track.textContent = key; track.title = key;
                 panel.hidden = false; panel.style.display = 'flex';
+                if (ludizamMatch) album.textContent = ludizamMatch.album || '';
                 let match = cache.get(key);
                 if (!cache.has(key)) {
                     const endpoint = new URL('https://itunes.apple.com/search');
