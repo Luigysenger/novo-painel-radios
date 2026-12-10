@@ -1228,7 +1228,12 @@
     </div>
 
 
-    <section class="card-form" id="verificadorMusical">
+    <section class="card-form"><h2>Ludizam — Base musical experimental</h2><p>Cadastre arquivos autorizados. A base fica neste navegador e é compartilhada com o painel de ouvintes somente neste mesmo navegador e endereço.</p><input id="lzArtist" placeholder="Cantor"><input id="lzTitle" placeholder="Música"><input id="lzAlbum" placeholder="Álbum"><input id="lzFile" type="file" accept="audio/*"><button type="button" class="btn-salvar" id="lzAdd">CADASTRAR NO LUDIZAM</button><p id="lzStatus" role="status"></p></section>
+<script src="../OUVINTES/ludizam.js?v=1"></script>
+<script>
+(() => {const $=id=>document.getElementById(id);const btn=$('lzAdd'),status=$('lzStatus');if(!window.Ludizam){status.textContent='Motor indisponível';btn.disabled=true;return;}const refresh=async()=>{status.textContent=(await Ludizam.all()).length+' músicas nesta base local';};refresh().catch(()=>{});btn.onclick=async()=>{btn.disabled=true;try{const artist=$('lzArtist').value.trim(),title=$('lzTitle').value.trim(),file=$('lzFile').files[0];if(!artist||!title||!file)throw Error('Informe cantor, música e arquivo.');status.textContent='Gerando impressão digital…';const hashes=Ludizam.fingerprints(await Ludizam.decode(await file.arrayBuffer(),360));if(!hashes.length)throw Error('Áudio sem sinal suficiente.');await Ludizam.add({artist,title,album:$('lzAlbum').value.trim(),hashes});await refresh();}catch(e){status.textContent=e.message;}finally{btn.disabled=false;}};})();
+</script>
+<section class="card-form" id="verificadorMusical">
         <h2>Identificação musical das rádios</h2>
         <p>Verifica a compatibilidade com o player atual, sem interromper transmissões ou alterar cadastros.</p>
         <button type="button" class="btn-salvar" id="btnVerificarMusical">VERIFICAR IDENTIFICAÇÃO MUSICAL</button>
