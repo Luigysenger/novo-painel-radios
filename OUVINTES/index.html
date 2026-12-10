@@ -2207,25 +2207,69 @@
             if (!response.ok) throw Error('metadata unavailable');
             return response.json();
         }
+
+        async function buscarFaixaMusical(url, signal) {
+            const sid = url.searchParams.get('sid') || url.pathname.match(/^\/stream\/(\d+)(?:\/|$)/)?.[1];
+            const simples = /^\/(?:;|stream|live|;stream\.mp3)?\/?$/.test(url.pathname);
+            const dividir = (title, artist) => {
+                title = String(title || '').trim(); artist = String(artist || '').trim();
+                const p = artist ? [artist,title] : title.split(/\s+-\s+/);
+                return p.length === 2 && p.every(Boolean) ? p : null;
+            };
+            async function ler(path, tipo) {
+                const c = new AbortController();
+                const abort = () => c.abort();
+                if (signal?.aborted) return null;
+                signal?.addEventListener('abort',abort,{once:true});
+                const t = setTimeout(abort,3500);
+                try {
+                    const res = await fetch(new URL(path,url.origin),{signal:c.signal,credentials:'omit',cache:'no-store'});
+                    if (!res.ok) return null;
+                    if (tipo === 'json') return await res.json();
+                    return await res.text();
+                } catch { return null; }
+                finally { clearTimeout(t); signal?.removeEventListener('abort',abort); }
+            }
+            const ice = await ler('/status-json.xsl','json');
+            const raw = ice?.icestats?.source;
+            const fontes = Array.isArray(raw) ? raw : raw ? [raw] : [];
+            const fonte = fontes.find(item => { try { return new URL(item.listenurl).pathname === url.pathname; } catch { return false; } });
+            if (fonte) { const p = dividir(fonte.title,fonte.artist); if (p) return p; }
+            const n = sid || '1';
+            const stats = await ler('/stats?sid='+encodeURIComponent(n)+'&json=1','json');
+            if (stats && (sid || simples || stats.streampath === url.pathname)) {
+                const p = dividir(stats.songtitle); if (p) return p;
+            }
+            if (sid || simples) {
+                const xml = await ler('/stats?sid='+encodeURIComponent(n),'text');
+                if (xml) {
+                    const doc = new DOMParser().parseFromString(xml,'application/xml');
+                    const p = dividir(doc.querySelector('SONGTITLE, songtitle')?.textContent); if (p) return p;
+                }
+                if (!sid || sid === '1') {
+                    const seven = await ler('/7.html','text');
+                    if (seven) {
+                        const doc = new DOMParser().parseFromString(seven,'text/html');
+                        const fields = doc.body.textContent.trim().split(',');
+                        if (fields.length >= 7 && fields.slice(0,6).every(v=>/^\d+$/.test(v.trim()))) {
+                            const p = dividir(fields.slice(6).join(',')); if (p) return p;
+                        }
+                    }
+                }
+            }
+            return null;
+        }
         async function poll(g, source) {
             if (g !== generation || audio.paused) return;
             controller = new AbortController();
             const signal = controller.signal;
-            const timeout = setTimeout(() => controller.abort(), 9000);
+            const timeout = setTimeout(() => controller.abort(), 22000);
             try {
                 const url = new URL(source);
                 if (url.protocol !== 'https:') throw Error('unsupported');
-                const data = await json(new URL('/status-json.xsl',url.origin),signal);
-                const raw = data.icestats?.source;
-                const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-                const station = list.find(item => {
-                    try { return new URL(item.listenurl).pathname === url.pathname; } catch { return false; }
-                });
-                const title = String(station?.title || '').trim();
-                const artist = String(station?.artist || '').trim();
-                const parts = artist ? [artist,title] : title.split(/\s+-\s+/);
+                const parts = await buscarFaixaMusical(url, signal);
                 if (g !== generation || audio.paused) return;
-                if (parts.length !== 2 || !parts[0] || !parts[1]) { clear(); return; }
+                if (!parts) { clear(); return; }
                 const key = parts.join(' — ');
                 if (last === key) return;
                 clear(); last = key; track.textContent = key; track.title = key;
@@ -2245,7 +2289,7 @@
                     cover.src = match.artworkUrl100; cover.hidden = false;
                 }
             } catch (_) {
-                if (g === generation && !audio.paused && !last) clear();
+                if (g === generation && !audio.paused) clear();
             } finally {
                 clearTimeout(timeout);
                 if (g === generation && !audio.paused) timer = setTimeout(() => poll(g,source),20000);
