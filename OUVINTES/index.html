@@ -2173,6 +2173,94 @@
     </div>
 
     <audio id="audioStreaming" preload="none"></audio>
+    <script>
+    (() => {
+        const audio = document.getElementById('audioStreaming');
+        const status = document.getElementById('playerStatusText');
+        if (!audio || !status) return;
+        const panel = document.createElement('div');
+        panel.hidden = true;
+        panel.style.cssText = 'align-items:center;gap:6px;min-width:0;font-size:10px;line-height:1.25;margin-top:3px';
+        const cover = document.createElement('img');
+        cover.alt = 'Capa do álbum';
+        cover.style.cssText = 'width:32px;height:32px;object-fit:cover;border-radius:4px;flex-shrink:0';
+        cover.hidden = true;
+        cover.onerror = () => { cover.hidden = true; };
+        const info = document.createElement('div');
+        info.style.cssText = 'min-width:0;overflow:hidden';
+        const track = document.createElement('div');
+        const album = document.createElement('div');
+        for (const el of [track,album]) el.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+        album.style.opacity = '.75';
+        info.append(track,album); panel.append(cover,info);
+        status.after(panel);
+        let generation = 0, active = '', timer, controller, last = '';
+        const cache = new Map();
+        const normalize = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+        function clear() {
+            panel.hidden = true; panel.style.display = 'none';
+            track.textContent = ''; album.textContent = ''; cover.hidden = true;
+            cover.removeAttribute('src'); last = '';
+        }
+        async function json(url, signal) {
+            const response = await fetch(url,{signal,credentials:'omit',cache:'no-store'});
+            if (!response.ok) throw Error('metadata unavailable');
+            return response.json();
+        }
+        async function poll(g, source) {
+            if (g !== generation || audio.paused) return;
+            controller = new AbortController();
+            const signal = controller.signal;
+            const timeout = setTimeout(() => controller.abort(), 9000);
+            try {
+                const url = new URL(source);
+                if (url.protocol !== 'https:') throw Error('unsupported');
+                const data = await json(new URL('/status-json.xsl',url.origin),signal);
+                const raw = data.icestats?.source;
+                const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+                const station = list.find(item => {
+                    try { return new URL(item.listenurl).pathname === url.pathname; } catch { return false; }
+                });
+                const title = String(station?.title || '').trim();
+                const artist = String(station?.artist || '').trim();
+                const parts = artist ? [artist,title] : title.split(/\s+-\s+/);
+                if (g !== generation || audio.paused) return;
+                if (parts.length !== 2 || !parts[0] || !parts[1]) { clear(); return; }
+                const key = parts.join(' — ');
+                if (last === key) return;
+                clear(); last = key; track.textContent = key; track.title = key;
+                panel.hidden = false; panel.style.display = 'flex';
+                let match = cache.get(key);
+                if (!cache.has(key)) {
+                    const endpoint = new URL('https://itunes.apple.com/search');
+                    endpoint.search = new URLSearchParams({term:parts.join(' '),entity:'song',limit:'15',country:'BR'});
+                    const catalog = await json(endpoint,signal);
+                    match = catalog.results?.find(item => normalize(item.artistName) === normalize(parts[0]) && normalize(item.trackName) === normalize(parts[1])) || null;
+                    if (cache.size >= 100) cache.delete(cache.keys().next().value);
+                    cache.set(key,match);
+                }
+                if (g !== generation || last !== key || audio.paused || !match) return;
+                album.textContent = match.collectionName || '';
+                if (match.artworkUrl100?.startsWith('https://')) {
+                    cover.src = match.artworkUrl100; cover.hidden = false;
+                }
+            } catch (_) {
+                if (g === generation && !audio.paused && !last) clear();
+            } finally {
+                clearTimeout(timeout);
+                if (g === generation && !audio.paused) timer = setTimeout(() => poll(g,source),20000);
+            }
+        }
+        function sync() {
+            const source = audio.paused ? '' : (audio.currentSrc || audio.src);
+            if (source === active) return;
+            active = source; generation++; clearTimeout(timer); controller?.abort(); clear();
+            if (source) poll(generation,source);
+        }
+        for (const event of ['playing','pause','emptied','ended','error','loadstart']) audio.addEventListener(event,sync);
+        sync();
+    })();
+    </script>
 
     <script>
         setInterval(() => {
