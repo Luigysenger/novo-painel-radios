@@ -5447,23 +5447,64 @@
                 return await resposta.json();
             } finally { clearTimeout(timeout); }
         }
+
+        async function buscarFaixaMusical(url, signal) {
+            const sid = url.searchParams.get('sid') || url.pathname.match(/^\/stream\/(\d+)(?:\/|$)/)?.[1];
+            const simples = /^\/(?:;|stream|live|;stream\.mp3)?\/?$/.test(url.pathname);
+            const dividir = (title, artist) => {
+                title = String(title || '').trim(); artist = String(artist || '').trim();
+                const p = artist ? [artist,title] : title.split(/\s+-\s+/);
+                return p.length === 2 && p.every(Boolean) ? p : null;
+            };
+            async function ler(path, tipo) {
+                const c = new AbortController();
+                const abort = () => c.abort();
+                if (signal?.aborted) return null;
+                signal?.addEventListener('abort',abort,{once:true});
+                const t = setTimeout(abort,3500);
+                try {
+                    const res = await fetch(new URL(path,url.origin),{signal:c.signal,credentials:'omit',cache:'no-store'});
+                    if (!res.ok) return null;
+                    if (tipo === 'json') return await res.json();
+                    return await res.text();
+                } catch { return null; }
+                finally { clearTimeout(t); signal?.removeEventListener('abort',abort); }
+            }
+            const ice = await ler('/status-json.xsl','json');
+            const raw = ice?.icestats?.source;
+            const fontes = Array.isArray(raw) ? raw : raw ? [raw] : [];
+            const fonte = fontes.find(item => { try { return new URL(item.listenurl).pathname === url.pathname; } catch { return false; } });
+            if (fonte) { const p = dividir(fonte.title,fonte.artist); if (p) return p; }
+            const n = sid || '1';
+            const stats = await ler('/stats?sid='+encodeURIComponent(n)+'&json=1','json');
+            if (stats && (sid || simples || stats.streampath === url.pathname)) {
+                const p = dividir(stats.songtitle); if (p) return p;
+            }
+            if (sid || simples) {
+                const xml = await ler('/stats?sid='+encodeURIComponent(n),'text');
+                if (xml) {
+                    const doc = new DOMParser().parseFromString(xml,'application/xml');
+                    const p = dividir(doc.querySelector('SONGTITLE, songtitle')?.textContent); if (p) return p;
+                }
+                if (!sid || sid === '1') {
+                    const seven = await ler('/7.html','text');
+                    if (seven) {
+                        const doc = new DOMParser().parseFromString(seven,'text/html');
+                        const fields = doc.body.textContent.trim().split(',');
+                        if (fields.length >= 7 && fields.slice(0,6).every(v=>/^\d+$/.test(v.trim()))) {
+                            const p = dividir(fields.slice(6).join(',')); if (p) return p;
+                        }
+                    }
+                }
+            }
+            return null;
+        }
         async function verificar(radio) {
             let url;
             try { url = new URL(radio.url); } catch { return ['indisponivel','URL inválida']; }
             if (url.protocol !== 'https:') return ['indisponivel','O player atual exige HTTPS para consultar metadados.'];
-            let dados;
-            try { dados = await consultar(new URL('/status-json.xsl',url.origin)); }
-            catch { return ['indisponivel','Consulta Icecast inacessível (CORS, servidor, formato ou conexão).']; }
-            const raw = dados.icestats?.source;
-            const fontes = Array.isArray(raw) ? raw : raw ? [raw] : [];
-            const fonte = fontes.find(item => {
-                try { return new URL(item.listenurl).pathname === url.pathname; } catch { return false; }
-            });
-            if (!fonte) return ['indisponivel','Stream não encontrado no status Icecast.'];
-            const titulo = String(fonte.title || '').trim();
-            const artista = String(fonte.artist || '').trim();
-            const partes = artista ? [artista,titulo] : titulo.split(/\s+-\s+/);
-            if (partes.length !== 2 || !partes[0] || !partes[1]) return ['parcial','Servidor acessível, mas sem cantor e música separados neste momento.'];
+            const partes = await buscarFaixaMusical(url);
+            if (!partes) return ['indisponivel','Sem metadados identificáveis via Icecast ou Shoutcast neste momento.'];
             const faixa = partes.join(' — ');
             try {
                 const endpoint = new URL('https://itunes.apple.com/search');
