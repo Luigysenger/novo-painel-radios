@@ -1233,6 +1233,16 @@
 <script>
 (() => {const $=id=>document.getElementById(id);const btn=$('lzAdd'),status=$('lzStatus');if(!window.Ludizam){status.textContent='Motor indisponível';btn.disabled=true;return;}const refresh=async()=>{status.textContent=(await Ludizam.all()).length+' músicas nesta base local';};refresh().catch(()=>{});btn.onclick=async()=>{btn.disabled=true;try{const artist=$('lzArtist').value.trim(),title=$('lzTitle').value.trim(),file=$('lzFile').files[0];if(!artist||!title||!file)throw Error('Informe cantor, música e arquivo.');status.textContent='Gerando impressão digital…';const hashes=Ludizam.fingerprints(await Ludizam.decode(await file.arrayBuffer(),360));if(!hashes.length)throw Error('Áudio sem sinal suficiente.');await Ludizam.add({artist,title,album:$('lzAlbum').value.trim(),hashes});await refresh();}catch(e){status.textContent=e.message;}finally{btn.disabled=false;}};})();
 </script>
+<section class="card-form">
+<button type="button" class="btn-salvar" id="audienciaAbrir">MEDIÇÃO EM TEMPO REAL</button>
+<div id="audienciaPainel" hidden style="margin-top:15px">
+<h2>Audiência das emissoras</h2><p>Dados públicos do streaming. A medição ocorre enquanto esta área estiver aberta. Histórico neste navegador.</p>
+<div id="audienciaLista" style="max-height:320px;overflow:auto"></div>
+<label for="audienciaPeriodo">Período do gráfico</label>
+<select id="audienciaPeriodo"><option value="1">1 hora</option><option value="6">6 horas</option><option value="24">24 horas</option><option value="168">7 dias</option><option value="720">30 dias</option></select>
+<p id="audienciaStatus" role="status"></p>
+<canvas id="audienciaGrafico" style="width:100%;height:280px" aria-label="Gráfico de audiência por emissora"></canvas>
+</div></section>
 <section class="card-form" id="verificadorMusical">
         <h2>Identificação musical das rádios</h2>
         <p>Verifica a compatibilidade com o player atual, sem interromper transmissões ou alterar cadastros.</p>
@@ -1915,6 +1925,7 @@
     ====================================================== */
 
     import { db } from '../firebase-config.js';
+    import { instalarMedicao } from './audiencia.js?v=1';
 
     import {
         ref,
@@ -5559,6 +5570,7 @@
         });
     }
 
+    instalarMedicao({carregar:async()=>{const snap=await get(ref(db,'radios_cadastradas'));const radios=[];snap.forEach(child=>{radios.push({...child.val(),id:child.key});});return radios;}});
 </script>
 
 </body>
