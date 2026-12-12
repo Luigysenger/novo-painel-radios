@@ -2599,7 +2599,10 @@
         let tentativasRecuperacaoStream = 0;
         let pausaIntencionalDaRadio = false;
 
+        // A seleção pode mudar várias vezes antes que uma transmissão comece.
+        let solicitada = null, ultimaTocada = null, falhaNaTroca = null;
         function obterRadioAtiva() {
+            if (solicitada) return solicitada;
             return todasRadiosGlobal.find(radio => radio.id === ultimaRadioIdSalva) || null;
         }
 
@@ -2654,6 +2657,8 @@
         let comercialAtivo = false, bloqueioDeReproducao = false;
         // Uma ligação suspende a sessão de áudio; não substituir o stream nesse intervalo.
         const sessaoAudio = navigator.audioSession;
+        // O sistema de navegação decide se atenua a mídia durante os avisos.
+        try { if (sessaoAudio) sessaoAudio.type = 'playback'; } catch {}
         function interrompida() {
             return sessaoAudio?.state === 'interrupted';
         }
@@ -2674,6 +2679,14 @@
             tempoRadio = audioElement.currentTime;
             ultimoAvanco = Date.now();
         }
+        function voltarSeFalhou() {
+            if (!ultimaTocada || !solicitada || ultimaTocada.id === solicitada.id ||
+                navigator.onLine === false || !querOuvir() || interrompida()) return false;
+            const indisponivel = solicitada.id;
+            tocarRadioPorObjeto(ultimaTocada);
+            falhaNaTroca = indisponivel;
+            return true;
+        }
         function verificarRadio() {
             if (!querOuvir() || interrompida()) return;
             if (!audioElement.paused && !audioElement.error && !audioElement.ended &&
@@ -2682,7 +2695,9 @@
                 cancelarRecuperacaoStream();
                 return;
             }
-            if (audioElement.paused || audioElement.error || audioElement.ended || Date.now()-ultimoAvanco >= 15000)
+            const parado = Date.now() - ultimoAvanco;
+            if (parado >= 10000 && voltarSeFalhou()) return;
+            if (audioElement.paused || audioElement.error || audioElement.ended || parado >= 12000)
                 agendarRecuperacaoStream();
         }
         function iniciarVigilanciaCarPlay() {
@@ -2698,7 +2713,9 @@
             if (!reconectando) tentativasRecuperacaoStream = 0;
             iniciarVigilanciaCarPlay();
             try {
+                // Reutiliza o elemento autorizado pelo Safari e encerra a carga anterior.
                 audioElement.src = radio.url;
+                audioElement.load();
                 marcarAvanco();
                 await audioElement.play();
                 if (vez !== geracaoRadio || !querOuvir() || audioElement.paused) return;
@@ -2707,7 +2724,7 @@
                 playerStatusText.innerText = 'Ouvindo Rádio: ' + radio.nome;
             } catch (erro) {
                 if (vez !== geracaoRadio || !querOuvir() || interrompida()) return;
-                if (erro.name === 'NotAllowedError') {
+                if (erro.name === 'NotAllowedError' && (!jaTocouNestaPagina || tentativasRecuperacaoStream >= 2)) {
                     bloqueioDeReproducao = true;
                     cancelarRecuperacaoStream();
                     btnPlayPause.innerText = "▶️";
@@ -2721,13 +2738,15 @@
         function agendarRecuperacaoStream() {
             if (!querOuvir() || interrompida() || timerRecuperacaoStream != null) return;
             const vez = geracaoRadio;
-            const espera = Math.min(15000, 1800 * (1 + tentativasRecuperacaoStream));
+            const espera = tentativasRecuperacaoStream === 0 ? 800 :
+                Math.min(15000, 1500 * tentativasRecuperacaoStream);
             timerRecuperacaoStream = setTimeout(() => {
                 if (vez !== geracaoRadio) return;
                 timerRecuperacaoStream = null;
                 if (!querOuvir() || interrompida() || navigator.onLine === false) return;
                 if (!audioElement.paused && !audioElement.error && !audioElement.ended &&
                     audioElement.currentTime !== tempoRadio) { marcarAvanco(); return; }
+                if (tentativasRecuperacaoStream >= 1 && voltarSeFalhou()) return;
                 tentativasRecuperacaoStream++;
                 playerStatusText.innerText = 'Reconectando: ' + obterRadioAtiva().nome;
                 iniciarStreamEstavel(obterRadioAtiva(), true);
@@ -2744,7 +2763,16 @@
             }
             if (aguardandoFimInterrupcao) {
                 aguardandoFimInterrupcao = false;
-                if (querOuvir()) iniciarStreamEstavel(obterRadioAtiva(), true);
+                if (!querOuvir()) return;
+                // Se o iOS já devolveu o áudio, não cortar a transmissão ao fim do aviso.
+                if (audioElement.getAttribute('src') !== obterRadioAtiva().url ||
+                    audioElement.error || audioElement.ended) {
+                    iniciarStreamEstavel(obterRadioAtiva(), true);
+                } else {
+                    marcarAvanco();
+                    if (audioElement.paused) agendarRecuperacaoStream();
+                    else reforcarControlesCarPlay();
+                }
             } else {
                 verificarRadio();
             }
@@ -2767,6 +2795,14 @@
         audioElement.addEventListener('playing', () => {
             if (pausaIntencionalDaRadio) { audioElement.pause(); return; }
             if (audioElement.paused || comercialAtivo) return;
+            if (interrompida() || !solicitada || audioElement.readyState < 2 ||
+                audioElement.getAttribute('src') !== solicitada.url) return;
+            if (ultimaTocada !== solicitada) {
+                ultimaTocada = solicitada;
+                salvarUltimaRadio(ultimaTocada);
+            }
+            btnPlayPause.innerText = "⏹️";
+            playerStatusText.innerText = 'Ouvindo Rádio: ' + solicitada.nome;
             jaTocouNestaPagina = true;
             bloqueioDeReproducao = false;
             cancelarRecuperacaoStream();
@@ -3598,7 +3634,9 @@
             pausaIntencionalDaRadio = false;
             bloqueioDeReproducao = false;
             radioSelecionada = true;
-            salvarUltimaRadio(radio);
+            solicitada = radio;
+            falhaNaTroca = null;
+            deveRetomarUltimaRadio = true;
 
             document.querySelectorAll('.radio-card-user').forEach(c => {
                 if (c.dataset.id === radio.id) c.classList.add('active-neon');
@@ -3609,7 +3647,7 @@
             carPlayerBar.classList.remove('hidden');
             playerNameDisplay.innerText = radio.nome;
             playerIconDisplay.innerText = custom.icone || radio.icone || "📻";
-            playerStatusText.innerText = `Ouvindo Rádio: ${radio.nome}`;
+            playerStatusText.innerText = `Conectando: ${radio.nome}`;
             btnPlayPause.innerText = "⏹️";
 
             // Toda rádio inicia exatamente no volume único salvo do ouvinte.
@@ -3660,9 +3698,12 @@
                 .map(id => todasRadiosGlobal.find(r => r.id === id))
                 .filter(r => r?.url);
             if (!favoritas.length) return;
-            const atual = favoritas.findIndex(r => r.id === ultimaRadioIdSalva);
+            const atual = favoritas.findIndex(r => r.id === obterRadioAtiva()?.id);
             const base = atual < 0 && sentido < 0 ? 0 : atual;
-            tocarRadioPorObjeto(favoritas[(base + sentido + favoritas.length) % favoritas.length]);
+            let destino = (base + sentido + favoritas.length) % favoritas.length;
+            if (favoritas.length > 2 && favoritas[destino].id === falhaNaTroca)
+                destino = (destino + sentido + favoritas.length) % favoritas.length;
+            tocarRadioPorObjeto(favoritas[destino]);
         }
         function proximaRadio() { trocarEstacao(1); }
         function radioAnterior() { trocarEstacao(-1); }
