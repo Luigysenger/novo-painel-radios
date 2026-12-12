@@ -2990,7 +2990,7 @@
                 const metadata = {
                     title: nomeRadio,
                     artist: 'AO VIVO',
-                    album: 'Painel do Ouvinte'
+                    album: 'Rádios Luigy'
                 };
 
                 if (capaGerada) {
@@ -3082,24 +3082,11 @@
                 atualizarTelaRetrô();
             });
 
-            registrar('nexttrack', () => {
-                proximaRadio();
-            });
-
-            registrar('previoustrack', () => {
-                radioAnterior();
-            });
-
-            // Algumas centrais CarPlay substituem os ícones de faixa pelos
-            // botões "10 s". Nelas, estes mesmos botões continuam trocando
-            // de rádio, em vez de avançar uma transmissão ao vivo.
-            registrar('seekforward', () => {
-                proximaRadio();
-            });
-
-            registrar('seekbackward', () => {
-                radioAnterior();
-            });
+            // Rádio ao vivo: oferecer troca de estação em vez de saltos de 10 segundos.
+            registrar('seekforward', null);
+            registrar('seekbackward', null);
+            registrar('nexttrack', proximaRadio);
+            registrar('previoustrack', radioAnterior);
 
             registrar('stop', () => {
                 marcarPausaRadio();
