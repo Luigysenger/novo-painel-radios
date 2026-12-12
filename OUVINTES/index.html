@@ -2652,8 +2652,15 @@
 
         let geracaoRadio = 0, ultimoAvanco = 0, tempoRadio = 0;
         let comercialAtivo = false, bloqueioDeReproducao = false;
+        // Uma ligação suspende a sessão de áudio; não substituir o stream nesse intervalo.
+        const sessaoAudio = navigator.audioSession;
+        function interrompida() {
+            return sessaoAudio?.state === 'interrupted';
+        }
+        let aguardandoFimInterrupcao = interrompida();
+        let radioSelecionada = false, jaTocouNestaPagina = false;
         function querOuvir() {
-            return deveRetomarUltimaRadio && !pausaIntencionalDaRadio &&
+            return radioSelecionada && deveRetomarUltimaRadio && !pausaIntencionalDaRadio &&
                 !comercialAtivo && !bloqueioDeReproducao && !!obterRadioAtiva();
         }
         function marcarPausaRadio() {
@@ -2668,14 +2675,14 @@
             ultimoAvanco = Date.now();
         }
         function verificarRadio() {
-            if (!querOuvir()) return;
+            if (!querOuvir() || interrompida()) return;
             if (!audioElement.paused && !audioElement.error && !audioElement.ended &&
                 audioElement.currentTime !== tempoRadio) {
                 marcarAvanco();
                 cancelarRecuperacaoStream();
                 return;
             }
-            if (audioElement.error || audioElement.ended || Date.now()-ultimoAvanco >= 15000)
+            if (audioElement.paused || audioElement.error || audioElement.ended || Date.now()-ultimoAvanco >= 15000)
                 agendarRecuperacaoStream();
         }
         function iniciarVigilanciaCarPlay() {
@@ -2683,7 +2690,8 @@
                 timerVigilanciaCarPlay = setInterval(verificarRadio, 4000);
         }
         async function iniciarStreamEstavel(radio, reconectando = false) {
-            if (!radio?.url || pausaIntencionalDaRadio) return;
+            if (!radio?.url || pausaIntencionalDaRadio || comercialAtivo) return;
+            if (interrompida()) { aguardandoFimInterrupcao = true; return; }
             const vez = ++geracaoRadio;
             cancelarRecuperacaoStream();
             bloqueioDeReproducao = false;
@@ -2698,7 +2706,7 @@
                 btnPlayPause.innerText = "⏹️";
                 playerStatusText.innerText = 'Ouvindo Rádio: ' + radio.nome;
             } catch (erro) {
-                if (vez !== geracaoRadio || !querOuvir()) return;
+                if (vez !== geracaoRadio || !querOuvir() || interrompida()) return;
                 if (erro.name === 'NotAllowedError') {
                     bloqueioDeReproducao = true;
                     cancelarRecuperacaoStream();
@@ -2711,13 +2719,13 @@
             }
         }
         function agendarRecuperacaoStream() {
-            if (!querOuvir() || timerRecuperacaoStream != null) return;
+            if (!querOuvir() || interrompida() || timerRecuperacaoStream != null) return;
             const vez = geracaoRadio;
             const espera = Math.min(15000, 1800 * (1 + tentativasRecuperacaoStream));
             timerRecuperacaoStream = setTimeout(() => {
                 if (vez !== geracaoRadio) return;
                 timerRecuperacaoStream = null;
-                if (!querOuvir() || navigator.onLine === false) return;
+                if (!querOuvir() || interrompida() || navigator.onLine === false) return;
                 if (!audioElement.paused && !audioElement.error && !audioElement.ended &&
                     audioElement.currentTime !== tempoRadio) { marcarAvanco(); return; }
                 tentativasRecuperacaoStream++;
@@ -2725,10 +2733,41 @@
                 iniciarStreamEstavel(obterRadioAtiva(), true);
             }, espera);
         }
+        function conferirSessaoAudio() {
+            if (interrompida()) {
+                if (!aguardandoFimInterrupcao) {
+                    aguardandoFimInterrupcao = true;
+                    geracaoRadio++; // Ignora rejeições do play anterior à chamada.
+                    cancelarRecuperacaoStream();
+                }
+                return;
+            }
+            if (aguardandoFimInterrupcao) {
+                aguardandoFimInterrupcao = false;
+                if (querOuvir()) iniciarStreamEstavel(obterRadioAtiva(), true);
+            } else {
+                verificarRadio();
+            }
+        }
+        sessaoAudio?.addEventListener?.('statechange', conferirSessaoAudio);
+        function aoVoltarAoPlayer() {
+            // Alguns navegadores apenas devolvem o foco após uma interrupção.
+            if (bloqueioDeReproducao && jaTocouNestaPagina && !interrompida() &&
+                !comercialAtivo && !pausaIntencionalDaRadio) {
+                iniciarStreamEstavel(obterRadioAtiva(), true);
+                return;
+            }
+            conferirSessaoAudio();
+        }
+        window.addEventListener('focus', aoVoltarAoPlayer);
+        audioElement.addEventListener('pause', () => {
+            if (audioElement.paused) conferirSessaoAudio();
+        });
         audioElement.preload = 'auto';
         audioElement.addEventListener('playing', () => {
             if (pausaIntencionalDaRadio) { audioElement.pause(); return; }
             if (audioElement.paused || comercialAtivo) return;
+            jaTocouNestaPagina = true;
             bloqueioDeReproducao = false;
             cancelarRecuperacaoStream();
             marcarAvanco();
@@ -2748,8 +2787,8 @@
             if (querOuvir() && (audioElement.error || audioElement.paused || audioElement.readyState < 3))
                 iniciarStreamEstavel(obterRadioAtiva(), true);
         });
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) verificarRadio(); });
-        window.addEventListener('pageshow', () => { reforcarControlesCarPlay(); verificarRadio(); });
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) aoVoltarAoPlayer(); });
+        window.addEventListener('pageshow', () => { reforcarControlesCarPlay(); aoVoltarAoPlayer(); });
 
         // =====================================================
         // CONTROLES DE MÍDIA DO CELULAR / BLUETOOTH / CARRO
@@ -3057,10 +3096,11 @@
             };
 
             registrar('play', () => {
-                if (audioElement.paused || pausaIntencionalDaRadio || audioElement.error) retomarRadio();
+                if (audioElement.paused || pausaIntencionalDaRadio || bloqueioDeReproducao || audioElement.error) retomarRadio();
             });
 
             registrar('pause', () => {
+                if (interrompida()) { conferirSessaoAudio(); return; }
                 marcarPausaRadio();
                 audioElement.pause();
                 btnPlayPause.innerText = "▶️";
@@ -3224,7 +3264,7 @@
 
                 // Ao abrir novamente no carro, volta para a última rádio ouvida.
                 const ultimaRadio = obterRadioAtiva();
-                if (ultimaRadio && deveRetomarUltimaRadio) {
+                if (ultimaRadio?.url && !pausaIntencionalDaRadio && !radioSelecionada) {
                     tocarRadioPorObjeto(ultimaRadio);
                 }
             } catch (err) {
@@ -3551,10 +3591,13 @@
         }
 
         function tocarRadioPorObjeto(radio) {
+            if (!radio?.url) return;
             const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
             indiceRadioAtual = radiosAtivasNoCentro.findIndex(r => r.id === radio.id);
             rádioAtivaNomeGlobal = radio.nome;
             pausaIntencionalDaRadio = false;
+            bloqueioDeReproducao = false;
+            radioSelecionada = true;
             salvarUltimaRadio(radio);
 
             document.querySelectorAll('.radio-card-user').forEach(c => {
@@ -3577,6 +3620,7 @@
             // para os controles de mídia do celular/BT/carro.
             atualizarMediaSessionRadio(radio);
 
+            registrarControlesMediaSession();
             iniciarStreamEstavel(radio);
 
             atualizarTelaRetrô();
@@ -3611,21 +3655,17 @@
             if(acao==='play'&&audioElement.paused)retomarRadio();
             if(acao==='stop'&&(!audioElement.paused||querOuvir()))btnPlayPause.click();
         };
-        function proximaRadio() {
-            const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
-            if (radiosAtivasNoCentro.length === 0) return;
-            let proximo = indiceRadioAtual + 1;
-            if (proximo >= radiosAtivasNoCentro.length) proximo = 0;
-            tocarRadioPorObjeto(radiosAtivasNoCentro[proximo]);
+        function trocarEstacao(sentido) {
+            const favoritas = radiosFavoritasIds
+                .map(id => todasRadiosGlobal.find(r => r.id === id))
+                .filter(r => r?.url);
+            if (!favoritas.length) return;
+            const atual = favoritas.findIndex(r => r.id === ultimaRadioIdSalva);
+            const base = atual < 0 && sentido < 0 ? 0 : atual;
+            tocarRadioPorObjeto(favoritas[(base + sentido + favoritas.length) % favoritas.length]);
         }
-
-        function radioAnterior() {
-            const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
-            if (radiosAtivasNoCentro.length === 0) return;
-            let anterior = indiceRadioAtual - 1;
-            if (anterior < 0) anterior = radiosAtivasNoCentro.length - 1;
-            tocarRadioPorObjeto(radiosAtivasNoCentro[anterior]);
-        }
+        function proximaRadio() { trocarEstacao(1); }
+        function radioAnterior() { trocarEstacao(-1); }
 
         function retomarRadio() {
             const radio = obterRadioAtiva() || radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).find(Boolean);
@@ -4354,7 +4394,7 @@
                 if (terminou) return;
                 terminou = true;
                 comercialAtivo = false;
-                if (vez === geracaoRadio && estavaTocando && querOuvir())
+                if (querOuvir() && (estavaTocando || vez !== geracaoRadio))
                     iniciarStreamEstavel(obterRadioAtiva(), true);
                 else verificarRadio();
             }
