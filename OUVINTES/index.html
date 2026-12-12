@@ -2669,6 +2669,7 @@
                 !comercialAtivo && !bloqueioDeReproducao && !!obterRadioAtiva();
         }
         function marcarPausaRadio() {
+            cancelarSintonia();
             pausaIntencionalDaRadio = true;
             geracaoRadio++;
             cancelarRecuperacaoStream();
@@ -2715,7 +2716,8 @@
             try {
                 // Reutiliza o elemento autorizado pelo Safari e encerra a carga anterior.
                 audioElement.src = radio.url;
-                audioElement.load();
+                // A atribuição de src já inicia a carga. Não reinicializar a sessão
+                // com load() a cada comando recebido do volante.
                 marcarAvanco();
                 await audioElement.play();
                 if (vez !== geracaoRadio || !querOuvir() || audioElement.paused) return;
@@ -2754,6 +2756,7 @@
         }
         function conferirSessaoAudio() {
             if (interrompida()) {
+                cancelarSintonia();
                 if (!aguardandoFimInterrupcao) {
                     aguardandoFimInterrupcao = true;
                     geracaoRadio++; // Ignora rejeições do play anterior à chamada.
@@ -3132,7 +3135,8 @@
             };
 
             registrar('play', () => {
-                if (audioElement.paused || pausaIntencionalDaRadio || bloqueioDeReproducao || audioElement.error) retomarRadio();
+                if (audioElement.paused || pausaIntencionalDaRadio || bloqueioDeReproducao ||
+                    audioElement.error || audioElement.ended || audioElement.readyState < 3) retomarRadio();
             });
 
             registrar('pause', () => {
@@ -3161,8 +3165,8 @@
             // Rádio ao vivo: oferecer troca de estação em vez de saltos de 10 segundos.
             registrar('seekforward', null);
             registrar('seekbackward', null);
-            registrar('nexttrack', proximaRadio);
-            registrar('previoustrack', radioAnterior);
+            registrar('nexttrack', () => trocarEstacao(1, true));
+            registrar('previoustrack', () => trocarEstacao(-1, true));
 
             registrar('stop', () => {
                 marcarPausaRadio();
@@ -3627,6 +3631,7 @@
         }
 
         function tocarRadioPorObjeto(radio) {
+            cancelarSintonia();
             if (!radio?.url) return;
             const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
             indiceRadioAtual = radiosAtivasNoCentro.findIndex(r => r.id === radio.id);
@@ -3693,17 +3698,67 @@
             if(acao==='play'&&audioElement.paused)retomarRadio();
             if(acao==='stop'&&(!audioElement.paused||querOuvir()))btnPlayPause.click();
         };
-        function trocarEstacao(sentido) {
+        // A prévia só carrega dados. O áudio e os controles continuam no mesmo
+        // elemento, inclusive quando o usuário pula várias favoritas de uma vez.
+        let sintonia = null;
+        function cancelarSintonia() {
+            if (!sintonia) return;
+            const { previa, inicio, limite } = sintonia;
+            sintonia = null;
+            clearTimeout(inicio);
+            clearTimeout(limite);
+            if (previa) {
+                previa.oncanplay = previa.onerror = null;
+                previa.removeAttribute('src');
+                previa.load();
+            }
+            if (ultimaTocada && ultimaTocada === solicitada && !audioElement.paused)
+                playerStatusText.innerText = 'Ouvindo Rádio: ' + ultimaTocada.nome;
+        }
+
+        function prepararSintonia(radio) {
+            cancelarSintonia();
+            if (radio === solicitada && !audioElement.paused && !audioElement.error &&
+                !audioElement.ended && audioElement.readyState >= 3) return;
+            if (!querOuvir() || interrompida() || audioElement.paused || audioElement.error ||
+                audioElement.ended || !ultimaTocada) {
+                tocarRadioPorObjeto(radio);
+                return;
+            }
+            const pedido = sintonia = { radio };
+            playerStatusText.innerText = 'Sintonizando: ' + radio.nome;
+            function concluir(pronta) {
+                if (sintonia !== pedido) return;
+                cancelarSintonia();
+                if (!querOuvir() || interrompida()) return;
+                if (pronta) tocarRadioPorObjeto(radio);
+                else falhaNaTroca = radio.id;
+            }
+            pedido.inicio = setTimeout(() => {
+                if (sintonia !== pedido) return;
+                const previa = pedido.previa = new Audio();
+                previa.preload = 'auto';
+                previa.oncanplay = () => concluir(true);
+                previa.onerror = () => concluir(false);
+                pedido.limite = setTimeout(() => concluir(false), 9000);
+                previa.src = radio.url;
+                previa.load();
+            }, 220);
+        }
+
+        function trocarEstacao(sentido, remoto = false) {
             const favoritas = radiosFavoritasIds
                 .map(id => todasRadiosGlobal.find(r => r.id === id))
                 .filter(r => r?.url);
             if (!favoritas.length) return;
-            const atual = favoritas.findIndex(r => r.id === obterRadioAtiva()?.id);
+            const referencia = sintonia?.radio || obterRadioAtiva();
+            const atual = favoritas.findIndex(r => r.id === referencia?.id);
             const base = atual < 0 && sentido < 0 ? 0 : atual;
             let destino = (base + sentido + favoritas.length) % favoritas.length;
             if (favoritas.length > 2 && favoritas[destino].id === falhaNaTroca)
                 destino = (destino + sentido + favoritas.length) % favoritas.length;
-            tocarRadioPorObjeto(favoritas[destino]);
+            if (remoto) prepararSintonia(favoritas[destino]);
+            else tocarRadioPorObjeto(favoritas[destino]);
         }
         function proximaRadio() { trocarEstacao(1); }
         function radioAnterior() { trocarEstacao(-1); }
@@ -4427,6 +4482,7 @@
             if (comercialAtivo) return;
             const estavaTocando = !audioElement.paused;
             const vez = geracaoRadio;
+            cancelarSintonia();
             comercialAtivo = true;
             cancelarRecuperacaoStream();
             if (estavaTocando) audioElement.pause();
