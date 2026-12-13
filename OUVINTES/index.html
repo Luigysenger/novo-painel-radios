@@ -2705,7 +2705,7 @@
             if (timerVigilanciaCarPlay == null)
                 timerVigilanciaCarPlay = setInterval(verificarRadio, 4000);
         }
-        async function iniciarStreamEstavel(radio, reconectando = false) {
+        async function iniciarStreamEstavel(radio, reconectando = false, toqueDireto = false) {
             if (!radio?.url || pausaIntencionalDaRadio || comercialAtivo) return;
             if (interrompida()) { aguardandoFimInterrupcao = true; return; }
             const vez = ++geracaoRadio;
@@ -2714,10 +2714,14 @@
             if (!reconectando) tentativasRecuperacaoStream = 0;
             iniciarVigilanciaCarPlay();
             try {
-                // Reutiliza o elemento autorizado pelo Safari e encerra a carga anterior.
-                audioElement.src = radio.url;
-                // A atribuição de src já inicia a carga. Não reinicializar a sessão
-                // com load() a cada comando recebido do volante.
+                // Após bloqueio do início automático, usar a carga já preparada no celular.
+                const mesmaFonte = audioElement.getAttribute('src') === radio.url;
+                const reutilizar = toqueDireto && mesmaFonte && audioElement.paused &&
+                    !audioElement.error && !audioElement.ended && audioElement.readyState >= 2;
+                if (!reutilizar) {
+                    audioElement.src = radio.url;
+                    if (toqueDireto) audioElement.load();
+                }
                 marcarAvanco();
                 await audioElement.play();
                 if (vez !== geracaoRadio || !querOuvir() || audioElement.paused) return;
@@ -3210,7 +3214,8 @@
 
         function aplicarVolumePlayer(valor) {
             volumePlayerAtual = normalizarVolumePlayer(valor);
-            audioElement.volume = volumePlayerAtual / 100;
+            // Em alguns aparelhos o volume é controlado exclusivamente pelo sistema.
+            try { audioElement.volume = volumePlayerAtual / 100; } catch { /* volume físico */ }
 
             if (playerVolumeRange) playerVolumeRange.value = String(volumePlayerAtual);
             if (playerVolumeValue) playerVolumeValue.textContent = String(volumePlayerAtual);
@@ -3419,7 +3424,7 @@
 
                 card.addEventListener('click', (e) => {
                     if (e.target.closest('.btn-pincel')) return;
-                    tocarRadioPorObjeto(radio);
+                    tocarRadioPorObjeto(radio, true);
                 });
 
                 card.querySelector('.btn-pincel').addEventListener('click', (e) => {
@@ -3630,7 +3635,7 @@
             }
         }
 
-        function tocarRadioPorObjeto(radio) {
+        function tocarRadioPorObjeto(radio, toqueDireto = false) {
             cancelarSintonia();
             if (!radio?.url) return;
             const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
@@ -3655,16 +3660,16 @@
             playerStatusText.innerText = `Conectando: ${radio.nome}`;
             btnPlayPause.innerText = "⏹️";
 
-            // Toda rádio inicia exatamente no volume único salvo do ouvinte.
-            // No primeiro uso, esse valor é 15.
-            aplicarVolumePlayer(volumePlayerAtual);
+            // Aproveita o toque antes de gerar a capa ou atualizar os controles do carro.
+            if (toqueDireto) audioElement.muted = false;
+            aplicarVolumePlayer(toqueDireto && volumePlayerAtual === 0 ? 15 : volumePlayerAtual);
+            iniciarStreamEstavel(radio, false, toqueDireto);
 
             // Envia nome e, quando existir, imagem da rádio
             // para os controles de mídia do celular/BT/carro.
             atualizarMediaSessionRadio(radio);
 
             registrarControlesMediaSession();
-            iniciarStreamEstavel(radio);
 
             atualizarTelaRetrô();
         }
@@ -3696,7 +3701,10 @@
             if(acao==='anterior')return radioAnterior();
             if(acao==='proxima')return proximaRadio();
             if(acao==='play'&&audioElement.paused)retomarRadio();
-            if(acao==='stop'&&(!audioElement.paused||querOuvir()))btnPlayPause.click();
+            if(acao==='stop'&&(!audioElement.paused||querOuvir())){
+                if(audioElement.paused) marcarPausaRadio();
+                else btnPlayPause.click();
+            }
         };
         // A prévia só carrega dados. O áudio e os controles continuam no mesmo
         // elemento, inclusive quando o usuário pula várias favoritas de uma vez.
@@ -3743,7 +3751,7 @@
                 pedido.limite = setTimeout(() => concluir(false), 9000);
                 previa.src = radio.url;
                 previa.load();
-            }, 220);
+            }, 90);
         }
 
         function trocarEstacao(sentido, remoto = false) {
@@ -3758,18 +3766,18 @@
             if (favoritas.length > 2 && favoritas[destino].id === falhaNaTroca)
                 destino = (destino + sentido + favoritas.length) % favoritas.length;
             if (remoto) prepararSintonia(favoritas[destino]);
-            else tocarRadioPorObjeto(favoritas[destino]);
+            else tocarRadioPorObjeto(favoritas[destino], true);
         }
         function proximaRadio() { trocarEstacao(1); }
         function radioAnterior() { trocarEstacao(-1); }
 
-        function retomarRadio() {
+        function retomarRadio(toqueDireto = false) {
             const radio = obterRadioAtiva() || radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).find(Boolean);
-            if (radio) tocarRadioPorObjeto(radio);
+            if (radio) tocarRadioPorObjeto(radio, toqueDireto);
         }
         btnPlayPause.addEventListener('click', () => {
-            if (!querOuvir() && !comercialAtivo) {
-                retomarRadio();
+            if (!comercialAtivo && (!querOuvir() || audioElement.paused || audioElement.error || audioElement.ended)) {
+                retomarRadio(true);
             } else {
                 marcarPausaRadio();
                 audioElement.pause();
