@@ -1228,29 +1228,6 @@
     </div>
 
 
-    <section class="card-form"><h2>Ludizam — Base musical experimental</h2><p>Cadastre arquivos autorizados. A base fica neste navegador e é compartilhada com o painel de ouvintes somente neste mesmo navegador e endereço.</p><input id="lzArtist" placeholder="Cantor"><input id="lzTitle" placeholder="Música"><input id="lzAlbum" placeholder="Álbum"><input id="lzFile" type="file" accept="audio/*"><button type="button" class="btn-salvar" id="lzAdd">CADASTRAR NO LUDIZAM</button><p id="lzStatus" role="status"></p></section>
-<script src="../OUVINTES/ludizam.js?v=1"></script>
-<script>
-(() => {const $=id=>document.getElementById(id);const btn=$('lzAdd'),status=$('lzStatus');if(!window.Ludizam){status.textContent='Motor indisponível';btn.disabled=true;return;}const refresh=async()=>{status.textContent=(await Ludizam.all()).length+' músicas nesta base local';};refresh().catch(()=>{});btn.onclick=async()=>{btn.disabled=true;try{const artist=$('lzArtist').value.trim(),title=$('lzTitle').value.trim(),file=$('lzFile').files[0];if(!artist||!title||!file)throw Error('Informe cantor, música e arquivo.');status.textContent='Gerando impressão digital…';const hashes=Ludizam.fingerprints(await Ludizam.decode(await file.arrayBuffer(),360));if(!hashes.length)throw Error('Áudio sem sinal suficiente.');await Ludizam.add({artist,title,album:$('lzAlbum').value.trim(),hashes});await refresh();}catch(e){status.textContent=e.message;}finally{btn.disabled=false;}};})();
-</script>
-<section class="card-form">
-<button type="button" class="btn-salvar" id="audienciaAbrir">MEDIÇÃO EM TEMPO REAL</button>
-<div id="audienciaPainel" hidden style="margin-top:15px">
-<h2>Audiência das emissoras</h2><p>Dados públicos do streaming. A medição ocorre enquanto esta área estiver aberta. Histórico neste navegador.</p>
-<div id="audienciaLista" style="max-height:320px;overflow:auto"></div>
-<label for="audienciaPeriodo">Período do gráfico</label>
-<select id="audienciaPeriodo"><option value="1">1 hora</option><option value="6">6 horas</option><option value="24">24 horas</option><option value="168">7 dias</option><option value="720">30 dias</option></select>
-<p id="audienciaStatus" role="status"></p>
-<canvas id="audienciaGrafico" style="width:100%;height:280px" aria-label="Gráfico de audiência por emissora"></canvas>
-</div></section>
-<section class="card-form" id="verificadorMusical">
-        <h2>Identificação musical das rádios</h2>
-        <p>Verifica a compatibilidade com o player atual, sem interromper transmissões ou alterar cadastros.</p>
-        <button type="button" class="btn-salvar" id="btnVerificarMusical">VERIFICAR IDENTIFICAÇÃO MUSICAL</button>
-        <p id="progressoMusical" role="status" aria-live="polite"></p>
-        <div id="resultadoMusical" style="max-height:440px;overflow:auto"></div>
-    </section>
-
     <h2 style="margin-bottom:15px;">
         Rádios Cadastradas
     </h2>
@@ -1925,7 +1902,6 @@
     ====================================================== */
 
     import { db } from '../firebase-config.js';
-    import { instalarMedicao } from './audiencia.js?v=1';
 
     import {
         ref,
@@ -5447,130 +5423,6 @@
     );
 
 
-
-    // Verificador somente leitura: usa os mesmos critérios do player experimental.
-    {
-        const botao = document.getElementById('btnVerificarMusical');
-        const progresso = document.getElementById('progressoMusical');
-        const resultados = document.getElementById('resultadoMusical');
-        const normalizar = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-        async function consultar(url) {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 8000);
-            try {
-                const resposta = await fetch(url,{signal:controller.signal,credentials:'omit',cache:'no-store'});
-                if (!resposta.ok) throw Error('HTTP ' + resposta.status);
-                return await resposta.json();
-            } finally { clearTimeout(timeout); }
-        }
-
-        async function buscarFaixaMusical(url, signal) {
-            const sid = url.searchParams.get('sid') || url.pathname.match(/^\/stream\/(\d+)(?:\/|$)/)?.[1];
-            const simples = /^\/(?:;|stream|live|;stream\.mp3)?\/?$/.test(url.pathname);
-            const dividir = (title, artist) => {
-                title = String(title || '').trim(); artist = String(artist || '').trim();
-                const p = artist ? [artist,title] : title.split(/\s+-\s+/);
-                return p.length === 2 && p.every(Boolean) ? p : null;
-            };
-            async function ler(path, tipo) {
-                const c = new AbortController();
-                const abort = () => c.abort();
-                if (signal?.aborted) return null;
-                signal?.addEventListener('abort',abort,{once:true});
-                const t = setTimeout(abort,3500);
-                try {
-                    const res = await fetch(new URL(path,url.origin),{signal:c.signal,credentials:'omit',cache:'no-store'});
-                    if (!res.ok) return null;
-                    if (tipo === 'json') return await res.json();
-                    return await res.text();
-                } catch { return null; }
-                finally { clearTimeout(t); signal?.removeEventListener('abort',abort); }
-            }
-            const ice = await ler('/status-json.xsl','json');
-            const raw = ice?.icestats?.source;
-            const fontes = Array.isArray(raw) ? raw : raw ? [raw] : [];
-            const fonte = fontes.find(item => { try { return new URL(item.listenurl).pathname === url.pathname; } catch { return false; } });
-            if (fonte) { const p = dividir(fonte.title,fonte.artist); if (p) return p; }
-            const n = sid || '1';
-            const stats = await ler('/stats?sid='+encodeURIComponent(n)+'&json=1','json');
-            if (stats && (sid || simples || stats.streampath === url.pathname)) {
-                const p = dividir(stats.songtitle); if (p) return p;
-            }
-            if (sid || simples) {
-                const xml = await ler('/stats?sid='+encodeURIComponent(n),'text');
-                if (xml) {
-                    const doc = new DOMParser().parseFromString(xml,'application/xml');
-                    const p = dividir(doc.querySelector('SONGTITLE, songtitle')?.textContent); if (p) return p;
-                }
-                if (!sid || sid === '1') {
-                    const seven = await ler('/7.html','text');
-                    if (seven) {
-                        const doc = new DOMParser().parseFromString(seven,'text/html');
-                        const fields = doc.body.textContent.trim().split(',');
-                        if (fields.length >= 7 && fields.slice(0,6).every(v=>/^\d+$/.test(v.trim()))) {
-                            const p = dividir(fields.slice(6).join(',')); if (p) return p;
-                        }
-                    }
-                }
-            }
-            return null;
-        }
-        async function verificar(radio) {
-            let url;
-            try { url = new URL(radio.url); } catch { return ['indisponivel','URL inválida']; }
-            if (url.protocol !== 'https:') return ['indisponivel','O player atual exige HTTPS para consultar metadados.'];
-            const partes = await buscarFaixaMusical(url);
-            if (!partes) return ['indisponivel','Sem metadados identificáveis via Icecast ou Shoutcast neste momento.'];
-            const faixa = partes.join(' — ');
-            try {
-                const endpoint = new URL('https://itunes.apple.com/search');
-                endpoint.search = new URLSearchParams({term:partes.join(' '),entity:'song',limit:'15',country:'BR'});
-                const catalogo = await consultar(endpoint);
-                const match = catalogo.results?.find(item => normalizar(item.artistName) === normalizar(partes[0]) && normalizar(item.trackName) === normalizar(partes[1]));
-                if (match?.collectionName && match.artworkUrl100?.startsWith('https://')) return ['completo',faixa + ' | Álbum: ' + match.collectionName + ' | Capa localizada no catálogo.'];
-                return ['parcial',faixa + ' | Álbum ou capa não encontrados.'];
-            } catch { return ['parcial',faixa + ' | Catálogo inacessível.']; }
-        }
-        botao.addEventListener('click', async () => {
-            botao.disabled = true;
-            resultados.replaceChildren();
-            progresso.textContent = 'Carregando rádios cadastradas…';
-            try {
-                const snapshot = await get(ref(db,'radios_cadastradas'));
-                const radios = [];
-                snapshot.forEach(child => { radios.push(child.val() || {}); });
-                const totais = {completo:0,parcial:0,indisponivel:0};
-                let indice = 0, concluidas = 0;
-                const linhas = radios.map(radio => {
-                    const linha = document.createElement('div');
-                    linha.style.cssText = 'padding:10px 4px;border-bottom:1px solid #64748b;overflow-wrap:anywhere';
-                    const nome = document.createElement('strong');
-                    nome.textContent = radio.nome || 'Rádio sem nome';
-                    const detalhe = document.createElement('div');
-                    detalhe.textContent = 'Aguardando teste…';
-                    linha.append(nome,detalhe); resultados.append(linha);
-                    return detalhe;
-                });
-                async function worker() {
-                    while (indice < radios.length) {
-                        const i = indice++;
-                        let resultado;
-                        try { resultado = await verificar(radios[i]); }
-                        catch { resultado = ['indisponivel','Não foi possível concluir o teste.']; }
-                        const [tipo, detalhe] = resultado;
-                        totais[tipo]++;
-                        linhas[i].textContent = ({completo:'🟢 Completo',parcial:'🟡 Parcial',indisponivel:'🔴 Inacessível'})[tipo] + ' — ' + detalhe;
-                        progresso.textContent = (++concluidas) + '/' + radios.length + ' verificadas | Completas: ' + totais.completo + ' | Parciais: ' + totais.parcial + ' | Inacessíveis: ' + totais.indisponivel;
-                    }
-                }
-                await Promise.all(Array.from({length:Math.min(3,radios.length)},worker));
-                if (!radios.length) progresso.textContent = 'Nenhuma rádio cadastrada.';
-            } catch { progresso.textContent = 'Não foi possível carregar as rádios. Verifique sua conexão e acesso administrativo.'; }
-            finally { botao.disabled = false; }
-        });
-    }
-
-    instalarMedicao({carregar:async()=>{const snap=await get(ref(db,'radios_cadastradas'));const radios=[];snap.forEach(child=>{radios.push({...child.val(),id:child.key});});return radios;}});
 </script>
 
 </body>
