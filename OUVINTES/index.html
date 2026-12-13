@@ -2600,14 +2600,9 @@
             if (!reconectando) tentativasRecuperacaoStream = 0;
             iniciarVigilanciaCarPlay();
             try {
-                // No toque, use o caminho direto do ADM, sem prévia nem consultas externas.
-                if (toqueDireto) {
-                    audioElement.pause();
-                    try { audioElement.currentTime = 0; } catch { /* transmissão ao vivo */ }
-                    audioElement.muted = false;
-                }
-                audioElement.src = radio.url;
-                if (toqueDireto) audioElement.load();
+            // Troque a fonte uma única vez dentro do gesto, sem buscar o início de uma transmissão ao vivo.
+            if (toqueDireto) audioElement.muted = false;
+            audioElement.src = radio.url;
                 marcarAvanco();
                 await audioElement.play();
                 if (vez !== geracaoRadio || !querOuvir() || audioElement.paused) return;
