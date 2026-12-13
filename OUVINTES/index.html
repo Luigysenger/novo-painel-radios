@@ -2176,7 +2176,7 @@
     <script src="./ludizam.js?v=1"></script>
     <script>
     (() => {
-        const audio = document.getElementById('audioStreaming');
+        let audio = document.getElementById('audioStreaming');
         const status = document.getElementById('playerStatusText');
         if (!audio || !status) return;
         const panel = document.createElement('div');
@@ -2308,7 +2308,11 @@
             active = source; generation++; clearTimeout(timer); controller?.abort(); clear();
             if (source) poll(generation,source);
         }
-        for (const event of ['playing','pause','emptied','ended','error','loadstart']) audio.addEventListener(event,sync);
+        for (const event of ['playing','pause','emptied','ended','error','loadstart']) document.addEventListener(event, e => {
+            if (e.target.id !== 'audioStreaming') return;
+            audio = e.target;
+            sync();
+        }, true);
         sync();
     })();
     </script>
@@ -2581,7 +2585,7 @@
         let indiceRadioAtual = -1;
         let rádioAtivaNomeGlobal = "";
 
-        const audioElement = document.getElementById('audioStreaming');
+        let audioElement = document.getElementById('audioStreaming');
         const carPlayerBar = document.getElementById('carPlayerBar');
         const playerNameDisplay = document.getElementById('playerNameDisplay');
         const playerIconDisplay = document.getElementById('playerIconDisplay');
@@ -2730,7 +2734,12 @@
         }
         async function iniciarStreamEstavel(radio, reconectando = false, toqueDireto = false) {
             if (!radio?.url || pausaIntencionalDaRadio || comercialAtivo) return;
-            if (interrompida()) { aguardandoFimInterrupcao = true; return; }
+            if (interrompida()) {
+                aguardandoFimInterrupcao = true;
+                if (!toqueDireto) return;
+                // Um toque explícito pede áudio ao sistema; o iOS decide quando liberá-lo.
+                playerStatusText.innerText = 'Aguardando liberação do áudio';
+            }
             iniciouAudio = avancouAudio = false;
             const vez = ++geracaoRadio;
             cancelarRecuperacaoStream();
@@ -2823,43 +2832,67 @@
             conferirSessaoAudio();
         }
         window.addEventListener('focus', aoVoltarAoPlayer);
-        audioElement.addEventListener('pause', () => {
-            if (audioElement.paused) {
-                if (querOuvir() && !interrompida()) {
-                    avancouAudio = false;
-                    playerStatusText.innerText = 'Retomando: ' + solicitada.nome;
+        function ligarEventosRadio(elemento) {
+            // Eventos atrasados de uma estação anterior não podem afetar a próxima.
+            function ouvir(evento, acao) {
+                elemento.addEventListener(evento, e => {
+                    if (elemento === audioElement) acao(e);
+                });
+            }
+            ouvir('pause', () => {
+                if (audioElement.paused) {
+                    if (querOuvir() && !interrompida()) {
+                        avancouAudio = false;
+                        playerStatusText.innerText = 'Retomando: ' + solicitada.nome;
+                    }
+                    conferirSessaoAudio();
                 }
-                conferirSessaoAudio();
-            }
-        });
-        audioElement.preload = 'auto';
-        audioElement.addEventListener('playing', () => {
-            if (pausaIntencionalDaRadio) { audioElement.pause(); return; }
-            if (audioElement.paused || comercialAtivo) return;
-            if (interrompida() || !solicitada || audioElement.readyState < 2 ||
-                audioElement.getAttribute('src') !== solicitada.url) return;
-            if (!iniciouAudio) {
-                iniciouAudio = true;
-                marcarAvanco();
-            }
-            btnPlayPause.innerText = "⏹️";
-            jaTocouNestaPagina = true;
-            bloqueioDeReproducao = false;
-            cancelarRecuperacaoStream();
-            reforcarControlesCarPlay();
-            iniciarVigilanciaCarPlay();
-        });
-        audioElement.addEventListener('timeupdate', confirmarAvanco);
-        audioElement.addEventListener('volumechange', mostrarEstadoAudio);
-        audioElement.addEventListener('waiting', () => {
-            if (querOuvir() && !interrompida() && audioElement.readyState < 3) {
-                avancouAudio = false;
-                playerStatusText.innerText = 'Aguardando áudio: ' + solicitada.nome;
-            }
-        });
-        audioElement.addEventListener('error', () => { if (audioElement.error) agendarRecuperacaoStream(); });
-        audioElement.addEventListener('ended', () => { if (audioElement.ended) agendarRecuperacaoStream(); });
-        for (const evento of ['waiting','stalled']) audioElement.addEventListener(evento, verificarRadio);
+            });
+            audioElement.preload = 'auto';
+            ouvir('playing', () => {
+                if (pausaIntencionalDaRadio) { audioElement.pause(); return; }
+                if (audioElement.paused || comercialAtivo) return;
+                if (interrompida() || !solicitada || audioElement.readyState < 2 ||
+                    audioElement.getAttribute('src') !== solicitada.url) return;
+                if (!iniciouAudio) {
+                    iniciouAudio = true;
+                    marcarAvanco();
+                }
+                btnPlayPause.innerText = "⏹️";
+                jaTocouNestaPagina = true;
+                bloqueioDeReproducao = false;
+                cancelarRecuperacaoStream();
+                reforcarControlesCarPlay();
+                iniciarVigilanciaCarPlay();
+            });
+            ouvir('timeupdate', confirmarAvanco);
+            ouvir('volumechange', mostrarEstadoAudio);
+            ouvir('waiting', () => {
+                if (querOuvir() && !interrompida() && audioElement.readyState < 3) {
+                    avancouAudio = false;
+                    playerStatusText.innerText = 'Aguardando áudio: ' + solicitada.nome;
+                }
+            });
+            ouvir('error', () => { if (audioElement.error) agendarRecuperacaoStream(); });
+            ouvir('ended', () => { if (audioElement.ended) agendarRecuperacaoStream(); });
+            for (const evento of ['waiting','stalled']) ouvir(evento, verificarRadio);
+        }
+        ligarEventosRadio(audioElement);
+
+        function novoPlayerDoCard() {
+            const anterior = audioElement;
+            const novo = document.createElement('audio');
+            novo.id = 'audioStreaming';
+            novo.setAttribute('playsinline', '');
+            novo.defaultMuted = false;
+            novo.muted = false;
+            audioElement = novo;
+            ligarEventosRadio(novo);
+            anterior.replaceWith(novo);
+            anterior.pause();
+            anterior.removeAttribute('src');
+            anterior.load();
+        }
         window.addEventListener('online', () => {
             if (querOuvir() && (audioElement.error || audioElement.paused || audioElement.readyState < 3))
                 iniciarStreamEstavel(obterRadioAtiva(), true);
@@ -3459,7 +3492,7 @@
 
                 card.addEventListener('click', (e) => {
                     if (e.target.closest('.btn-pincel')) return;
-                    tocarRadioPorObjeto(radio, true);
+                    tocarRadioPorObjeto(radio, true, true);
                 });
 
                 card.querySelector('.btn-pincel').addEventListener('click', (e) => {
@@ -3670,7 +3703,7 @@
             }
         }
 
-        function tocarRadioPorObjeto(radio, toqueDireto = false) {
+        function tocarRadioPorObjeto(radio, toqueDireto = false, peloCard = false) {
             cancelarSintonia();
             if (!radio?.url) return;
             const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
@@ -3697,6 +3730,7 @@
             btnPlayPause.innerText = "⏹️";
 
             // Aproveita o toque antes de gerar a capa ou atualizar os controles do carro.
+            if (peloCard && !comercialAtivo) novoPlayerDoCard();
             if (toqueDireto) audioElement.muted = false;
             aplicarVolumePlayer(toqueDireto && volumePlayerAtual === 0 ? 15 : volumePlayerAtual);
             iniciarStreamEstavel(radio, false, toqueDireto);
@@ -4570,6 +4604,6 @@
                 title="Painel Ludigins" allow="autoplay"></iframe>
     </div>
 
-<script type="module" src="ouvinte-presenca-publica.js?v=20261121a"></script>
+<script type="module" src="ouvinte-presenca-publica.js?v=20261213a"></script>
 </body>
 </html>
