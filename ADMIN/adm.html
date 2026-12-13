@@ -1232,6 +1232,7 @@
         Rádios Cadastradas
     </h2>
 
+<p id="resumoLinks" style="color:#cbd5e1;margin-bottom:14px;font-size:14px" role="status"></p>
     <div
         class="radios-grid"
         id="gridRadios"
@@ -1836,6 +1837,7 @@
             <h4 id="playerNameDisplay">
                 Selecione uma Rádio
             </h4>
+<small id="estadoStreamAdmin" role="status"></small>
 
         </div>
 
@@ -1891,7 +1893,6 @@
 <audio
     id="audioStreaming"
     preload="auto"
-    crossorigin="anonymous"
 ></audio>
 
 
@@ -2437,10 +2438,12 @@
         volumeAdminAtual =
             normalizarVolumeAdmin(valor);
 
-        audioElement.volume =
-            volumeAdminAtual / 100;
+try { audioElement.volume = volumeAdminAtual / 100; } catch { /* Volume físico no celular. */ }
 
-        if (adminVolumeRange) {
+        if (!audioElement.paused && audioElement.readyState >= 3) {
+    estadoAdmin.textContent = volumeAdminAtual === 0 ? 'Volume zero' : 'Ao vivo';
+}
+if (adminVolumeRange) {
             adminVolumeRange.value =
                 String(volumeAdminAtual);
         }
@@ -2740,6 +2743,9 @@
                 );
 
 
+const comLink = listaRadiosObj.filter(r => r.url?.trim()).length;
+document.getElementById('resumoLinks').textContent =
+    comLink + ' de ' + listaRadiosObj.length + ' rádios com link salvo. Toque em ✏️ para ver o endereço.';
                 listaRadiosObj.forEach(
                     (radio, index) => {
 
@@ -2811,8 +2817,6 @@
                                         class="action-btn btn-editar"
                                         title="Editar"
                                         data-id="${radio.id}"
-                                        data-nome="${escapeAttribute(radio.nome)}"
-                                        data-url="${escapeAttribute(radio.url)}"
                                     >
                                         ✏️
                                     </button>
@@ -2865,12 +2869,10 @@
 
                         btn.addEventListener(
                             'click',
-                            e =>
-                                prepararEdicao(
-                                    e.target.getAttribute('data-id'),
-                                    e.target.getAttribute('data-nome'),
-                                    e.target.getAttribute('data-url')
-                                )
+e => {
+    const radio = listaRadiosObj.find(r => r.id === e.currentTarget.dataset.id);
+    if (radio) prepararEdicao(radio.id, radio.nome, radio.url || '');
+}
                         );
 
                     });
@@ -2895,6 +2897,7 @@
 
             } else {
 
+document.getElementById('resumoLinks').textContent = '';
                 gridRadios.innerHTML =
                     "<p style='color:#94a3b8;'>Nenhuma rádio cadastrada ainda.</p>";
 
@@ -2918,6 +2921,14 @@
     /* =====================================================
        TOCAR RÁDIO
     ====================================================== */
+
+let tentativaAdmin = 0;
+const estadoAdmin = document.getElementById('estadoStreamAdmin');
+function falhaAdmin(erro) {
+    btnPlayPause.innerText = '▶️';
+    estadoAdmin.textContent = erro?.name === 'NotAllowedError' ? 'Toque em ▶ para ouvir' :
+        ({2:'Falha de rede', 3:'Erro de áudio', 4:'Stream indisponível ou incompatível'})[audioElement.error?.code] || 'Sem sinal. Toque em ▶ para tentar novamente';
+}
 
     function tocarRadioPorIndice(index) {
 
@@ -2966,8 +2977,9 @@
             radio.icone || "📻";
 
 
-        btnPlayPause.innerText =
-            "⏸️";
+const tentativa = ++tentativaAdmin;
+estadoAdmin.textContent = 'Conectando…';
+btnPlayPause.innerText = '⏸️';
 
         // A rádio inicia no último volume salvo do ADM.
         // Se nunca houve valor salvo, começa em 20.
@@ -2975,29 +2987,27 @@
             volumeAdminAtual
         );
 
-        audioElement.pause();
-        audioElement.currentTime = 0;
-        audioElement.src = radio.url;
-        audioElement.load();
+const url = radio.url?.trim();
+if (!url) {
+    audioElement.pause();
+    estadoAdmin.textContent = 'Sem link cadastrado';
+    btnPlayPause.innerText = '▶️';
+    return;
+}
+audioElement.muted = false;
+audioElement.src = url;
+audioElement.play().catch(erro => {
+    if (tentativa === tentativaAdmin && erro.name !== 'AbortError') falhaAdmin(erro);
+});
+}
 
-        audioElement.play()
-            .catch(
-                err => {
-                    console.error(
-                        "Erro no stream de áudio:",
-                        err
-                    );
-                    btnPlayPause.innerText = "▶️";
-                    alert("Não foi possível carregar ou reproduzir o stream desta rádio. Verifique se o link está correto e se o navegador permite áudio inseguro (HTTP vs HTTPS).");
-                }
-            );
-
-    }
-
-    audioElement.addEventListener('error', (e) => {
-        console.error("Erro na tag de áudio:", e);
-        btnPlayPause.innerText = "▶️";
-    });
+audioElement.addEventListener('playing', () => {
+    if (!audioElement.paused && audioElement.readyState >= 2)
+        estadoAdmin.textContent = volumeAdminAtual === 0 ? 'Volume zero' : 'Ao vivo';
+});
+audioElement.addEventListener('error', () => {
+    if (audioElement.error) falhaAdmin();
+});
 
 
     /* =====================================================
@@ -3080,7 +3090,7 @@
         'click',
         () => {
 
-            if (audioElement.paused) {
+if (audioElement.paused || audioElement.error || audioElement.ended) {
 
                 if (
                     indiceRadioAtual === -1 &&
@@ -3094,19 +3104,15 @@
                     indiceRadioAtual !== -1
                 ) {
 
-                    audioElement.play()
-                        .then(() => {
-                            btnPlayPause.innerText = "⏸️";
-                        })
-                        .catch(err => {
-                            console.error("Erro ao retomar reprodução:", err);
-                        });
+tocarRadioPorIndice(indiceRadioAtual);
 
                 }
 
             }
             else {
 
+++tentativaAdmin;
+estadoAdmin.textContent = 'Pausada';
                 audioElement.pause();
 
                 btnPlayPause.innerText =
@@ -3344,10 +3350,7 @@
         );
 
 
-        window.scrollTo({
-            top: 0,
-            behavior: 'smooth'
-        });
+formTitulo.scrollIntoView({block:'start', behavior:'smooth'});
 
     }
 
