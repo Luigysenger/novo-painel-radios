@@ -2585,7 +2585,7 @@
         let indiceRadioAtual = -1;
         let rádioAtivaNomeGlobal = "";
 
-        let audioElement = document.getElementById('audioStreaming');
+        const audioElement = document.getElementById('audioStreaming');
         const carPlayerBar = document.getElementById('carPlayerBar');
         const playerNameDisplay = document.getElementById('playerNameDisplay');
         const playerIconDisplay = document.getElementById('playerIconDisplay');
@@ -2661,8 +2661,7 @@
         let comercialAtivo = false, bloqueioDeReproducao = false;
         // Uma ligação suspende a sessão de áudio; não substituir o stream nesse intervalo.
         const sessaoAudio = navigator.audioSession;
-        // O sistema de navegação decide se atenua a mídia durante os avisos.
-        try { if (sessaoAudio) sessaoAudio.type = 'playback'; } catch {}
+        // O navegador escolhe a saída de mídia. Apenas observar interrupções.
         function interrompida() {
             return sessaoAudio?.state === 'interrupted';
         }
@@ -2747,15 +2746,9 @@
             if (!reconectando) tentativasRecuperacaoStream = 0;
             iniciarVigilanciaCarPlay();
             try {
-                // No toque manual, descarte a conexão antiga inclusive ao repetir o card.
-                // A prévia do volante mantém seu fluxo independente.
-                if (toqueDireto && audioElement.getAttribute('src')) {
-                    audioElement.pause();
-                    audioElement.removeAttribute('src');
-                    audioElement.load();
-                    cancelarRecuperacaoStream();
-                }
+                // Sintonia manual original: uma única carga no elemento permanente.
                 audioElement.src = radio.url;
+                if (toqueDireto) audioElement.load();
                 marcarAvanco();
                 await audioElement.play();
                 if (vez !== geracaoRadio || !querOuvir() || audioElement.paused) return;
@@ -2879,20 +2872,6 @@
         }
         ligarEventosRadio(audioElement);
 
-        function novoPlayerDoCard() {
-            const anterior = audioElement;
-            const novo = document.createElement('audio');
-            novo.id = 'audioStreaming';
-            novo.setAttribute('playsinline', '');
-            novo.defaultMuted = false;
-            novo.muted = false;
-            audioElement = novo;
-            ligarEventosRadio(novo);
-            anterior.replaceWith(novo);
-            anterior.pause();
-            anterior.removeAttribute('src');
-            anterior.load();
-        }
         window.addEventListener('online', () => {
             if (querOuvir() && (audioElement.error || audioElement.paused || audioElement.readyState < 3))
                 iniciarStreamEstavel(obterRadioAtiva(), true);
@@ -3492,7 +3471,7 @@
 
                 card.addEventListener('click', (e) => {
                     if (e.target.closest('.btn-pincel')) return;
-                    tocarRadioPorObjeto(radio, true, true);
+                    tocarRadioPorObjeto(radio, true);
                 });
 
                 card.querySelector('.btn-pincel').addEventListener('click', (e) => {
@@ -3703,7 +3682,7 @@
             }
         }
 
-        function tocarRadioPorObjeto(radio, toqueDireto = false, peloCard = false) {
+        function tocarRadioPorObjeto(radio, toqueDireto = false) {
             cancelarSintonia();
             if (!radio?.url) return;
             const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
@@ -3730,7 +3709,6 @@
             btnPlayPause.innerText = "⏹️";
 
             // Aproveita o toque antes de gerar a capa ou atualizar os controles do carro.
-            if (peloCard && !comercialAtivo) novoPlayerDoCard();
             if (toqueDireto) audioElement.muted = false;
             aplicarVolumePlayer(toqueDireto && volumePlayerAtual === 0 ? 15 : volumePlayerAtual);
             iniciarStreamEstavel(radio, false, toqueDireto);
