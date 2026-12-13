@@ -2707,14 +2707,6 @@
             tempoRadio = audioElement.currentTime;
             ultimoAvanco = Date.now();
         }
-        function voltarSeFalhou() {
-            if (!ultimaTocada || !solicitada || ultimaTocada.id === solicitada.id ||
-                navigator.onLine === false || !querOuvir() || interrompida()) return false;
-            const indisponivel = solicitada.id;
-            tocarRadioPorObjeto(ultimaTocada);
-            falhaNaTroca = indisponivel;
-            return true;
-        }
         function verificarRadio() {
             if (!querOuvir() || interrompida()) return;
             if (confirmarAvanco()) return;
@@ -2723,8 +2715,12 @@
                 avancouAudio = false;
                 playerStatusText.innerText = 'Aguardando áudio: ' + solicitada.nome;
             }
-            if (parado >= 10000 && voltarSeFalhou()) return;
-            if (audioElement.paused || audioElement.error || audioElement.ended || parado >= 12000)
+            // A primeira conexão pode demorar mais que a recuperação de uma rádio em reprodução.
+            // Nunca substituir a escolha do ouvinte pelo último stream que tocou.
+            const limite = iniciouAudio ? 12000 : 60000;
+            if (!iniciouAudio && parado >= 10000 && !audioElement.error && !sintonia)
+                playerStatusText.innerText = 'Aguardando sinal: ' + solicitada.nome;
+            if (audioElement.paused || audioElement.error || audioElement.ended || parado >= limite)
                 agendarRecuperacaoStream();
         }
         function iniciarVigilanciaCarPlay() {
@@ -2782,7 +2778,6 @@
                 timerRecuperacaoStream = null;
                 if (!querOuvir() || interrompida() || navigator.onLine === false) return;
                 if (confirmarAvanco()) return;
-                if (tentativasRecuperacaoStream >= 1 && voltarSeFalhou()) return;
                 tentativasRecuperacaoStream++;
                 playerStatusText.innerText = 'Reconectando: ' + obterRadioAtiva().nome;
                 iniciarStreamEstavel(obterRadioAtiva(), true);
@@ -2836,7 +2831,7 @@
                 if (audioElement.paused) {
                     if (querOuvir() && !interrompida()) {
                         avancouAudio = false;
-                        playerStatusText.innerText = 'Retomando: ' + solicitada.nome;
+                        playerStatusText.innerText = (audioElement.error ? 'Sem sinal • Reconectando: ' : 'Retomando: ') + solicitada.nome;
                     }
                     conferirSessaoAudio();
                 }
