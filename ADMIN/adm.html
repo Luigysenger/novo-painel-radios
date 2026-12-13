@@ -1837,6 +1837,8 @@
                 Selecione uma Rádio
             </h4>
 
+<small id="statusAdm" role="status"></small>
+<a id="streamDireto" hidden target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;font-size:11px;text-decoration:underline;padding:3px 0">Abrir áudio direto ↗</a>
         </div>
 
     </div>
@@ -2470,6 +2472,7 @@
 
             const snapshot =
                 await get(volumeRef);
+        if (tentativaAdm) return;
 
             if (snapshot.exists()) {
                 volumeAdminAtual =
@@ -2730,14 +2733,20 @@
                             childSnapshot.val();
 
                         listaRadiosObj.push({
-                            id,
-                            ...dados
+                        ...dados, id
                         });
 
                     }
                 );
 
 
+                indiceRadioAtual = listaRadiosObj.findIndex(r => r.id === idRadioAdm);
+                if (idRadioAdm && (indiceRadioAtual < 0 || listaRadiosObj[indiceRadioAtual].url !== audioElement.getAttribute('src'))) {
+                    pausarAdm();
+                    idRadioAdm = null;
+                    indiceRadioAtual = -1;
+                    carPlayerBar.classList.add('hidden');
+                }
                 listaRadiosObj.forEach(
                     (radio, index) => {
 
@@ -2755,6 +2764,8 @@
 
                         card.className =
                             'radio-card';
+                        card.dataset.radioId = radio.id;
+                        card.classList.toggle('active-neon', radio.id === idRadioAdm);
 
                         card.id =
                             `card-radio-${index}`;
@@ -2830,7 +2841,7 @@
                                     e.target.closest('button')
                                 ) return;
 
-                                tocarRadioPorIndice(index);
+                                tocarRadioAdm(radio);
 
                             }
                         );
@@ -2917,41 +2928,41 @@
        TOCAR RÁDIO
     ====================================================== */
 
+function prepararLinkDireto(radio, pausar) {
+    const link = document.getElementById('streamDireto');
+    link.hidden = true;
+    link.removeAttribute('href');
+    try {
+        const url = new URL(radio.url);
+        if (!['https:', 'http:'].includes(url.protocol)) return;
+        link.href = url.href;
+        link.title = 'Abrir transmissão de ' + radio.nome;
+        link.onclick = pausar;
+        link.hidden = false;
+    } catch { /* sem endereço válido */ }
+}
 let tentativaAdm = 0;
-    function tocarRadioPorIndice(index) {
-
-        if (
-            index < 0 ||
-            index >= listaRadiosObj.length
-        ) return;
-
-
-        indiceRadioAtual = index;
-
-        const radio =
-            listaRadiosObj[indiceRadioAtual];
-
-
-        document
-            .querySelectorAll('.radio-card')
-            .forEach((c, idx) => {
-
-                if (idx === indiceRadioAtual) {
-
-                    c.classList.add(
-                        'active-neon'
-                    );
-
-                } else {
-
-                    c.classList.remove(
-                        'active-neon'
-                    );
-
-                }
-
-            });
-
+let idRadioAdm = null;
+const statusAdm = document.getElementById('statusAdm');
+function pausarAdm() {
+    ++tentativaAdm;
+    audioElement.pause();
+    btnPlayPause.innerText = '▶️';
+    statusAdm.textContent = 'Pausada · ';
+}
+function tocarRadioPorIndice(index) {
+    if (listaRadiosObj[index]) tocarRadioAdm(listaRadiosObj[index]);
+}
+function tocarRadioAdm(radio) {
+    const pedido = ++tentativaAdm;
+    audioElement.pause();
+    idRadioAdm = radio.id;
+    indiceRadioAtual = listaRadiosObj.findIndex(r => r.id === radio.id);
+    gridRadios.querySelectorAll('.radio-card').forEach(card => {
+        card.classList.toggle('active-neon', card.dataset.radioId === radio.id);
+    });
+    prepararLinkDireto(radio, pausarAdm);
+    statusAdm.textContent = 'Conectando… · ';
 
         carPlayerBar.classList.remove(
             'hidden'
@@ -2968,34 +2979,24 @@ let tentativaAdm = 0;
         btnPlayPause.innerText =
             "⏸️";
 
-        // A rádio inicia no último volume salvo do ADM.
-        // Se nunca houve valor salvo, começa em 20.
-        aplicarVolumeAdmin(
-            volumeAdminAtual
-        );
-
-    const pedido = ++tentativaAdm;
+    aplicarVolumeAdmin(volumeAdminAtual || 20);
     audioElement.muted = false;
     audioElement.src = radio.url;
-        audioElement.play()
-            .catch(
-                err => {
-            if (pedido !== tentativaAdm || err.name === 'AbortError') return;
-                    console.error(
-                        "Erro no stream de áudio:",
-                        err
-                    );
-                    btnPlayPause.innerText = "▶️";
-                    alert("Não foi possível carregar ou reproduzir o stream desta rádio. Verifique se o link está correto e se o navegador permite áudio inseguro (HTTP vs HTTPS).");
-                }
-            );
-
-    }
-
-    audioElement.addEventListener('error', (e) => {
-        console.error("Erro na tag de áudio:", e);
-        btnPlayPause.innerText = "▶️";
+    audioElement.load();
+    audioElement.play().catch(err => {
+        if (pedido !== tentativaAdm) return;
+        btnPlayPause.innerText = '▶️';
+        statusAdm.textContent = err.name === 'NotAllowedError' ? 'Toque em ▶ · ' : 'Sem sinal · ';
     });
+}
+audioElement.addEventListener('playing', () => {
+    if (!audioElement.paused && audioElement.readyState >= 2) statusAdm.textContent = 'Ao vivo · ';
+});
+audioElement.addEventListener('error', () => {
+    if (!audioElement.error) return;
+    statusAdm.textContent = 'Sem sinal · ';
+    btnPlayPause.innerText = '▶️';
+});
 
 
     /* =====================================================
@@ -3078,39 +3079,9 @@ let tentativaAdm = 0;
         'click',
         () => {
 
-            if (audioElement.paused) {
-
-                if (
-                    indiceRadioAtual === -1 &&
-                    listaRadiosObj.length > 0
-                ) {
-
-                    tocarRadioPorIndice(0);
-
-                }
-                else if (
-                    indiceRadioAtual !== -1
-                ) {
-
-                    audioElement.play()
-                        .then(() => {
-                            btnPlayPause.innerText = "⏸️";
-                        })
-                        .catch(err => {
-                            console.error("Erro ao retomar reprodução:", err);
-                        });
-
-                }
-
-            }
-            else {
-
-                audioElement.pause();
-
-                btnPlayPause.innerText =
-                    "▶️";
-
-            }
+        if (audioElement.paused || audioElement.error || audioElement.ended)
+            tocarRadioPorIndice(Math.max(0, indiceRadioAtual));
+        else pausarAdm();
 
         }
     );

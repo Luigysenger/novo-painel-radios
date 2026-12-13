@@ -2147,6 +2147,7 @@
             <div class="player-text-details">
                 <h4 id="playerNameDisplay">Nenhuma rádio selecionada</h4>
                 <div class="player-status-sub" id="playerStatusText">Pronto para tocar</div>
+<a id="streamDireto" hidden target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;font-size:11px;text-decoration:underline;padding:3px 0">Abrir áudio direto ↗</a>
             </div>
         </div>
         
@@ -2533,6 +2534,19 @@
             }, 15000);
         }
 
+function prepararLinkDireto(radio, pausar) {
+    const link = document.getElementById('streamDireto');
+    link.hidden = true;
+    link.removeAttribute('href');
+    try {
+        const url = new URL(radio.url);
+        if (!['https:', 'http:'].includes(url.protocol)) return;
+        link.href = url.href;
+        link.title = 'Abrir transmissão de ' + radio.nome;
+        link.onclick = pausar;
+        link.hidden = false;
+    } catch { /* sem endereço válido */ }
+}
         async function iniciarStreamEstavel(radio, reconectando = false) {
             if (!radio || !radio.url) return;
 
@@ -2542,8 +2556,10 @@
             precisaToque = false;
             playerStatusText.innerText = reconectando ? 'Reconectando…' : 'Conectando…';
             try {
+                audioElement.pause();
                 audioElement.muted = false;
                 audioElement.src = radio.url;
+                audioElement.load();
                 await audioElement.play();
             } catch (erro) {
                 if (pedido !== tentativaRadio || pausaIntencionalDaRadio) return;
@@ -3134,7 +3150,7 @@
                 todasRadiosGlobal = [];
                 if (snapshot.exists()) {
                     snapshot.forEach((childSnapshot) => {
-                        todasRadiosGlobal.push({ id: childSnapshot.key, ...childSnapshot.val() });
+                        todasRadiosGlobal.push({ ...childSnapshot.val(), id: childSnapshot.key });
                     });
                 }
 
@@ -3241,7 +3257,7 @@
                 card.dataset.id = radio.id;
                 card.style.setProperty('--card-bg', corCard);
 
-                if (radio.nome === rádioAtivaNomeGlobal && !audioElement.paused) {
+                if (radio.id === ultimaRadioIdSalva && !audioElement.paused) {
                     card.classList.add('active-neon');
                 }
 
@@ -3257,6 +3273,7 @@
 
                 card.addEventListener('click', (e) => {
                     if (e.target.closest('.btn-pincel')) return;
+                    if (volumePlayerAtual === 0) aplicarVolumePlayer(15);
                     tocarRadioPorObjeto(radio);
                 });
 
@@ -3492,6 +3509,14 @@
             // No primeiro uso, esse valor é 15.
             aplicarVolumePlayer(volumePlayerAtual);
 
+            prepararLinkDireto(radio, () => {
+                pausaIntencionalDaRadio = true;
+                cancelarRecuperacaoStream();
+                audioElement.pause();
+                btnPlayPause.innerText = '▶️';
+                playerStatusText.innerText = 'Rádio pausada';
+                atualizarEstadoMediaSession('paused');
+            });
             iniciarStreamEstavel(radio);
             atualizarMediaSessionRadio(radio);
             try { salvarUltimaRadio(radio); } catch (erro) { console.warn('Não foi possível guardar a estação', erro); }
