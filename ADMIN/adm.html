@@ -1891,7 +1891,6 @@
 <audio
     id="audioStreaming"
     preload="auto"
-    crossorigin="anonymous"
 ></audio>
 
 
@@ -2437,8 +2436,7 @@
         volumeAdminAtual =
             normalizarVolumeAdmin(valor);
 
-        audioElement.volume =
-            volumeAdminAtual / 100;
+    try { audioElement.volume = volumeAdminAtual / 100; } catch { /* volume físico */ }
 
         if (adminVolumeRange) {
             adminVolumeRange.value =
@@ -2919,6 +2917,7 @@
        TOCAR RÁDIO
     ====================================================== */
 
+let tentativaAdm = 0;
     function tocarRadioPorIndice(index) {
 
         if (
@@ -2975,14 +2974,13 @@
             volumeAdminAtual
         );
 
-        audioElement.pause();
-        audioElement.currentTime = 0;
-        audioElement.src = radio.url;
-        audioElement.load();
-
+    const pedido = ++tentativaAdm;
+    audioElement.muted = false;
+    audioElement.src = radio.url;
         audioElement.play()
             .catch(
                 err => {
+            if (pedido !== tentativaAdm || err.name === 'AbortError') return;
                     console.error(
                         "Erro no stream de áudio:",
                         err
