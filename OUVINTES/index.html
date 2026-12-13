@@ -2676,6 +2676,30 @@
             clearInterval(timerVigilanciaCarPlay);
             timerVigilanciaCarPlay = null;
         }
+        let iniciouAudio = false, avancouAudio = false;
+        function mostrarEstadoAudio() {
+            if (!querOuvir() || sintonia || !avancouAudio || interrompida()) return;
+            const semVolume = audioElement.muted || audioElement.volume === 0 || volumePlayerAtual === 0;
+            playerStatusText.innerText = semVolume ? 'Sem volume • Aumente o som' : 'Ouvindo Rádio: ' + solicitada.nome;
+        }
+        function confirmarAvanco() {
+            if (!iniciouAudio || !querOuvir() || interrompida() || audioElement.paused ||
+                audioElement.error || audioElement.ended || audioElement.seeking ||
+                audioElement.readyState < 2 || audioElement.getAttribute('src') !== solicitada.url ||
+                !(audioElement.currentTime > tempoRadio)) return false;
+            marcarAvanco();
+            cancelarRecuperacaoStream();
+            if (!avancouAudio) {
+                avancouAudio = true;
+                tentativasRecuperacaoStream = 0;
+                if (ultimaTocada !== solicitada) {
+                    ultimaTocada = solicitada;
+                    salvarUltimaRadio(ultimaTocada);
+                }
+                mostrarEstadoAudio();
+            }
+            return true;
+        }
         function marcarAvanco() {
             tempoRadio = audioElement.currentTime;
             ultimoAvanco = Date.now();
@@ -2690,13 +2714,12 @@
         }
         function verificarRadio() {
             if (!querOuvir() || interrompida()) return;
-            if (!audioElement.paused && !audioElement.error && !audioElement.ended &&
-                audioElement.currentTime !== tempoRadio) {
-                marcarAvanco();
-                cancelarRecuperacaoStream();
-                return;
-            }
+            if (confirmarAvanco()) return;
             const parado = Date.now() - ultimoAvanco;
+            if (parado >= 4000 && avancouAudio) {
+                avancouAudio = false;
+                playerStatusText.innerText = 'Aguardando áudio: ' + solicitada.nome;
+            }
             if (parado >= 10000 && voltarSeFalhou()) return;
             if (audioElement.paused || audioElement.error || audioElement.ended || parado >= 12000)
                 agendarRecuperacaoStream();
@@ -2708,26 +2731,28 @@
         async function iniciarStreamEstavel(radio, reconectando = false, toqueDireto = false) {
             if (!radio?.url || pausaIntencionalDaRadio || comercialAtivo) return;
             if (interrompida()) { aguardandoFimInterrupcao = true; return; }
+            iniciouAudio = avancouAudio = false;
             const vez = ++geracaoRadio;
             cancelarRecuperacaoStream();
             bloqueioDeReproducao = false;
             if (!reconectando) tentativasRecuperacaoStream = 0;
             iniciarVigilanciaCarPlay();
             try {
-                // Após bloqueio do início automático, usar a carga já preparada no celular.
-                const mesmaFonte = audioElement.getAttribute('src') === radio.url;
-                const reutilizar = toqueDireto && mesmaFonte && audioElement.paused &&
-                    !audioElement.error && !audioElement.ended && audioElement.readyState >= 2;
-                if (!reutilizar) {
-                    audioElement.src = radio.url;
-                    if (toqueDireto) audioElement.load();
+                // No toque manual, descarte a conexão antiga inclusive ao repetir o card.
+                // A prévia do volante mantém seu fluxo independente.
+                if (toqueDireto && audioElement.getAttribute('src')) {
+                    audioElement.pause();
+                    audioElement.removeAttribute('src');
+                    audioElement.load();
+                    cancelarRecuperacaoStream();
                 }
+                audioElement.src = radio.url;
                 marcarAvanco();
                 await audioElement.play();
                 if (vez !== geracaoRadio || !querOuvir() || audioElement.paused) return;
                 atualizarEstadoMediaSession('playing');
                 btnPlayPause.innerText = "⏹️";
-                playerStatusText.innerText = 'Ouvindo Rádio: ' + radio.nome;
+                confirmarAvanco();
             } catch (erro) {
                 if (vez !== geracaoRadio || !querOuvir() || interrompida()) return;
                 if (erro.name === 'NotAllowedError' && (!jaTocouNestaPagina || tentativasRecuperacaoStream >= 2)) {
@@ -2744,14 +2769,17 @@
         function agendarRecuperacaoStream() {
             if (!querOuvir() || interrompida() || timerRecuperacaoStream != null) return;
             const vez = geracaoRadio;
+            if (audioElement.error || audioElement.ended) {
+                avancouAudio = false;
+                playerStatusText.innerText = 'Sem sinal • Reconectando: ' + solicitada.nome;
+            }
             const espera = tentativasRecuperacaoStream === 0 ? 800 :
                 Math.min(15000, 1500 * tentativasRecuperacaoStream);
             timerRecuperacaoStream = setTimeout(() => {
                 if (vez !== geracaoRadio) return;
                 timerRecuperacaoStream = null;
                 if (!querOuvir() || interrompida() || navigator.onLine === false) return;
-                if (!audioElement.paused && !audioElement.error && !audioElement.ended &&
-                    audioElement.currentTime !== tempoRadio) { marcarAvanco(); return; }
+                if (confirmarAvanco()) return;
                 if (tentativasRecuperacaoStream >= 1 && voltarSeFalhou()) return;
                 tentativasRecuperacaoStream++;
                 playerStatusText.innerText = 'Reconectando: ' + obterRadioAtiva().nome;
@@ -2796,7 +2824,13 @@
         }
         window.addEventListener('focus', aoVoltarAoPlayer);
         audioElement.addEventListener('pause', () => {
-            if (audioElement.paused) conferirSessaoAudio();
+            if (audioElement.paused) {
+                if (querOuvir() && !interrompida()) {
+                    avancouAudio = false;
+                    playerStatusText.innerText = 'Retomando: ' + solicitada.nome;
+                }
+                conferirSessaoAudio();
+            }
         });
         audioElement.preload = 'auto';
         audioElement.addEventListener('playing', () => {
@@ -2804,24 +2838,24 @@
             if (audioElement.paused || comercialAtivo) return;
             if (interrompida() || !solicitada || audioElement.readyState < 2 ||
                 audioElement.getAttribute('src') !== solicitada.url) return;
-            if (ultimaTocada !== solicitada) {
-                ultimaTocada = solicitada;
-                salvarUltimaRadio(ultimaTocada);
+            if (!iniciouAudio) {
+                iniciouAudio = true;
+                marcarAvanco();
             }
             btnPlayPause.innerText = "⏹️";
-            playerStatusText.innerText = 'Ouvindo Rádio: ' + solicitada.nome;
             jaTocouNestaPagina = true;
             bloqueioDeReproducao = false;
             cancelarRecuperacaoStream();
-            marcarAvanco();
-            tentativasRecuperacaoStream = 0;
-            atualizarEstadoMediaSession('playing');
             reforcarControlesCarPlay();
             iniciarVigilanciaCarPlay();
         });
-        audioElement.addEventListener('timeupdate', () => {
-            if (!audioElement.paused && !audioElement.error && !audioElement.ended &&
-                audioElement.currentTime !== tempoRadio) { marcarAvanco(); cancelarRecuperacaoStream(); }
+        audioElement.addEventListener('timeupdate', confirmarAvanco);
+        audioElement.addEventListener('volumechange', mostrarEstadoAudio);
+        audioElement.addEventListener('waiting', () => {
+            if (querOuvir() && !interrompida() && audioElement.readyState < 3) {
+                avancouAudio = false;
+                playerStatusText.innerText = 'Aguardando áudio: ' + solicitada.nome;
+            }
         });
         audioElement.addEventListener('error', () => { if (audioElement.error) agendarRecuperacaoStream(); });
         audioElement.addEventListener('ended', () => { if (audioElement.ended) agendarRecuperacaoStream(); });
@@ -3217,6 +3251,7 @@
             // Em alguns aparelhos o volume é controlado exclusivamente pelo sistema.
             try { audioElement.volume = volumePlayerAtual / 100; } catch { /* volume físico */ }
 
+            mostrarEstadoAudio();
             if (playerVolumeRange) playerVolumeRange.value = String(volumePlayerAtual);
             if (playerVolumeValue) playerVolumeValue.textContent = String(volumePlayerAtual);
 
@@ -3644,6 +3679,7 @@
             pausaIntencionalDaRadio = false;
             bloqueioDeReproducao = false;
             radioSelecionada = true;
+            iniciouAudio = avancouAudio = false;
             solicitada = radio;
             falhaNaTroca = null;
             deveRetomarUltimaRadio = true;
@@ -3720,8 +3756,7 @@
                 previa.removeAttribute('src');
                 previa.load();
             }
-            if (ultimaTocada && ultimaTocada === solicitada && !audioElement.paused)
-                playerStatusText.innerText = 'Ouvindo Rádio: ' + ultimaTocada.nome;
+            if (!audioElement.paused) mostrarEstadoAudio();
         }
 
         function prepararSintonia(radio) {
