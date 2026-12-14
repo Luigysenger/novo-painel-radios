@@ -1978,6 +1978,15 @@
         carregarCampanhas();
 
         carregarMensagemDoDia();
+        onValue(ref(db, 'execucoesComerciais'), snap => {
+            totaisSpot = snap.val() || {};
+            campaignList.querySelectorAll('[data-total-spot]').forEach(el => {
+                el.textContent = Number(totaisSpot[el.dataset.totalSpot]) || 0;
+            });
+        }, () => {
+            totaisSpot = null;
+            campaignList.querySelectorAll('[data-total-spot]').forEach(el => el.textContent = '—');
+        });
 
         ouvirMensagensChat();
 
@@ -3715,7 +3724,7 @@ audioElement.addEventListener('error', () => {
 
             'clientes',
 
-            'ouvintes_preferencias'
+            'ouvintes_preferencias', 'contas'
 
         ];
 
@@ -3754,6 +3763,8 @@ audioElement.addEventListener('error', () => {
 
                                 const id =
                                     child.key;
+                                if (caminho === 'contas' && ['adm','admin','administrador'].includes(
+                                    String(dados?.perfil || '').trim().toLowerCase())) return;
 
 
                                 let nome =
@@ -4329,7 +4340,10 @@ audioElement.addEventListener('error', () => {
 
 
             alert(
-                "Não foi possível salvar a campanha.\n\nVerifique se o Firebase Storage está habilitado e se as regras permitem o upload."
+                "Não foi possível salvar a campanha. " + (erro.code || "") +
+                (String(erro.code || '').startsWith('storage/') ?
+                    "\nConfira o armazenamento e a permissão de envio no Firebase." :
+                    "\nConfira a conexão e a permissão de gravação da campanha.")
             );
 
         }
@@ -4352,6 +4366,7 @@ audioElement.addEventListener('error', () => {
        CARREGAR CAMPANHAS
     ====================================================== */
 
+    let totaisSpot = null;
     async function carregarCampanhas() {
 
         try {
@@ -4553,6 +4568,8 @@ audioElement.addEventListener('error', () => {
                                         Público:
                                     </strong>
                                     ${destinoTexto}
+                            <br><strong>Execuções completas:</strong>
+                            <span data-total-spot="${escapeAttribute(campanha.id)}">${totaisSpot ? Number(totaisSpot[campanha.id]) || 0 : '—'}</span>
                                 </p>
 
                                 <span
