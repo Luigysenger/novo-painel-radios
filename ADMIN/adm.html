@@ -1233,7 +1233,8 @@
         <span id="contagemAdm" role="status"></span>
         <button type="button" id="varrerAdm" disabled style="justify-self:start;background:#7235d4;color:white;border:0;padding:10px 18px;border-radius:6px;font-weight:bold;cursor:pointer">VARREDURA</button>
         <span id="progressoAdm" role="status"></span>
-        <details id="detalhesAdm" hidden><summary style="cursor:pointer">Resultado por rádio</summary>
+        <button type="button" id="fecharTesteAdm" hidden style="justify-self:start;background:#7235d4;color:white;border:0;padding:9px 18px;border-radius:6px;font-weight:bold;cursor:pointer">FECHAR</button>
+        <details id="detalhesAdm" hidden><summary style="cursor:pointer">Rádios para verificar</summary>
         <ul id="listaTesteAdm" style="max-height:230px;overflow:auto;padding:8px 20px;line-height:1.7;overflow-wrap:anywhere"></ul></details>
     </div>
     <h2 style="margin-bottom:15px;">
@@ -2761,12 +2762,16 @@
             teste.load();
         });
     }
+    const fecharTesteAdm = document.getElementById('fecharTesteAdm');
+    fecharTesteAdm.addEventListener('click', limparTesteAdm);
     function limparTesteAdm() {
         rodadaAdm?.abort();
         rodadaAdm = null;
         varrerAdm.textContent = 'VARREDURA';
         varrerAdm.disabled = !listaRadiosObj.length;
         progressoAdm.textContent = '';
+        fecharTesteAdm.hidden = true;
+        detalhesAdm.open = false;
         detalhesAdm.hidden = true;
         listaTesteAdm.replaceChildren();
     }
@@ -2776,7 +2781,8 @@
         if (!lote.length) return;
         const controle = rodadaAdm = new AbortController();
         varrerAdm.textContent = 'CANCELAR VARREDURA';
-        detalhesAdm.hidden = false;
+        fecharTesteAdm.hidden = true;
+        detalhesAdm.hidden = true;
         detalhesAdm.open = true;
         listaTesteAdm.replaceChildren();
         let pos = 0, feitos = 0, ok = 0, invalidos = 0;
@@ -2793,11 +2799,13 @@
                 feitos++;
                 if (estado === 'Áudio disponível') ok++;
                 if (estado === 'Formato inválido') invalidos++;
-                const li = document.createElement('li');
-                li.textContent = radio.nome + ' — ' + estado;
-                li.style.color = estado === 'Áudio disponível' ? '#86efac' : '#fde68a';
-                if (estado === 'Áudio disponível') listaTesteAdm.append(li);
-                else listaTesteAdm.prepend(li);
+                if (estado !== 'Áudio disponível') {
+                    const li = document.createElement('li');
+                    li.textContent = radio.nome + ' — ' + estado;
+                    li.style.color = '#fde68a';
+                    listaTesteAdm.prepend(li);
+                    detalhesAdm.hidden = false;
+                }
                 resumo('Verificando');
             }
         }
@@ -2808,6 +2816,7 @@
         } finally {
             if (rodadaAdm === controle) {
                 rodadaAdm = null;
+                fecharTesteAdm.hidden = false;
                 varrerAdm.textContent = 'VARREDURA';
             }
         }
