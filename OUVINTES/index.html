@@ -2225,7 +2225,11 @@
 
     <script type="module">
         import { db } from '../firebase-config.js';
-        import { ref, get, push, set, update, onValue, onDisconnect } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+        import { ref, get, push, set, update, onValue, onDisconnect, increment } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+        const campanhasSpot = new Map();
+        let spotAtual = null;
+        let contaSpot = null;
 
         let nomeUsuarioId = localStorage.getItem('usuarioLogado') || "ouvinte_anonimo";
         let chaveFirebaseUser = nomeUsuarioId.replace(/[^a-zA-Z0-9]/g, "_");
@@ -2299,6 +2303,7 @@
 
         async function ativarPresencaChatOuvinte() {
             const id = await resolverIdentidadeChatOuvinte();
+            contaSpot = id;
             if (!id) return;
 
             const perfilRef = ref(db, `ouvintes_chat/${id}/perfil`);
@@ -2557,6 +2562,7 @@ function prepararLinkDireto(radio, pausar) {
             playerStatusText.innerText = reconectando ? 'Reconectando…' : 'Conectando…';
             try {
                 audioElement.pause();
+                spotAtual?.cancelar();
                 audioElement.muted = false;
                 audioElement.src = radio.url;
                 audioElement.load();
@@ -3062,7 +3068,7 @@ function prepararLinkDireto(radio, pausar) {
 
         function aplicarVolumePlayer(valor) {
             volumePlayerAtual = normalizarVolumePlayer(valor);
-            try { audioElement.volume = volumePlayerAtual / 100; } catch { /* volume físico */ }
+            volumeSpot();
             if (!audioElement.paused && audioElement.readyState >= 3 && !audioElement.error)
                 playerStatusText.innerText = volumePlayerAtual === 0 ? 'Volume zero' : 'Ouvindo Rádio: ' + rádioAtivaNomeGlobal;
 
@@ -3486,6 +3492,7 @@ function prepararLinkDireto(radio, pausar) {
         }
 
         function tocarRadioPorObjeto(radio) {
+            spotAtual?.cancelar();
             const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
             indiceRadioAtual = radiosAtivasNoCentro.findIndex(r => r.id === radio.id);
             rádioAtivaNomeGlobal = radio.nome;
@@ -4235,93 +4242,147 @@ function prepararLinkDireto(radio, pausar) {
         // ==========================================
         // SISTEMA DE COMERCIAIS AUTOMÁTICOS
         // ==========================================
-        let comerciaisAtivos = [];
-        let temporizadorComerciais = null;
+        // Uma fila por player, inclusive com o jogo aberto no iframe.
+        function elegivelSpot(c, agora) {
+            if (!c || c.ativa === false || !(agora >= Number(c.inicio) && agora <= Number(c.fim)) ||
+                !/^https?:\/\//i.test(c.arquivoUrl || '')) return false;
+            if (c.destino === 'clientes') {
+                return Array.isArray(c.clientes) && c.clientes.some(id =>
+                    id && (id === contaSpot || id === nomeUsuarioId || id === chaveFirebaseUser));
+            }
+            return !c.destino || c.destino === 'todos';
+        }
 
         function monitorarComerciaisOuvinte() {
-            const comerciaisRef = ref(db, 'comerciais');
-            
-            onValue(comerciaisRef, (snapshot) => {
-                comerciaisAtivos = [];
-                if (snapshot.exists()) {
-                    const agora = Date.now();
-                    
-                    snapshot.forEach((child) => {
-                        const campanha = child.val();
-                        
-                        const ativa = campanha.ativa !== false;
-                        const dentroDoPrazo = agora >= Number(campanha.inicio) && agora <= Number(campanha.fim);
-                        
-                        let permitidoParaEsteOuvinte = true;
-                        if (campanha.destino === 'clientes') {
-                            const listaClientes = campanha.clientes || [];
-                            permitidoParaEsteOuvinte = listaClientes.includes(nomeUsuarioId);
-                        }
-
-                        if (ativa && dentroDoPrazo && permitidoParaEsteOuvinte) {
-                            comerciaisAtivos.push(campanha);
-                        }
-                    });
-                    
-                    iniciarCicloDeComerciais();
-                }
-            });
-        }
-
-        function iniciarCicloDeComerciais() {
-            if (temporizadorComerciais) clearInterval(temporizadorComerciais);
-            
-            if (comerciaisAtivos.length === 0) return;
-
-            const menorIntervaloMinutos = Math.min(...comerciaisAtivos.map(c => Number(c.frequenciaMinutos) || 10));
-            const intervaloMs = menorIntervaloMinutos * 60 * 1000;
-
-            temporizadorComerciais = setInterval(() => {
-                tocarProximoComercial();
-            }, intervaloMs);
-        }
-
-        function tocarProximoComercial() {
-            if (comerciaisAtivos.length === 0) return;
-
-            const comercialAleatorio = comerciaisAtivos[Math.floor(Math.random() * comerciaisAtivos.length)];
-            const estavaTocando = !audioElement.paused;
-
-            if (estavaTocando) {
-                audioElement.pause();
-            }
-
-            if (comercialAleatorio.tipo === 'video') {
-                exibirModalVideoOuvinte(comercialAleatorio.arquivoUrl, () => {
-                    if (estavaTocando) audioElement.play();
+            onValue(ref(db, 'comerciais'), snapshot => {
+                const atuais = new Set();
+                snapshot.forEach(child => {
+                    const c = child.val();
+                    if (!c || typeof c !== 'object') return;
+                    atuais.add(child.key);
+                    const intervalo = Math.max(1, Number(c.frequenciaMinutos) || 10) * 60000;
+                    const anterior = campanhasSpot.get(child.key);
+                    const manter = anterior && anterior.intervalo === intervalo &&
+                        anterior.c.inicio === c.inicio && anterior.c.ativa === c.ativa &&
+                        anterior.c.arquivoUrl === c.arquivoUrl;
+                    campanhasSpot.set(child.key, { c, intervalo, falta: manter ? anterior.falta : intervalo });
                 });
-            } else {
-                const audioComercial = new Audio(comercialAleatorio.arquivoUrl);
-                audioComercial.play().catch(err => console.log("Erro ao reproduzir comercial:", err));
+                for (const id of campanhasSpot.keys()) if (!atuais.has(id)) campanhasSpot.delete(id);
+            }, erro => {
+                campanhasSpot.clear();
+                console.warn('Falha na leitura das campanhas', erro.code);
+            });
 
-                audioComercial.onended = () => {
-                    if (estavaTocando) {
-                        audioElement.play();
-                    }
-                };
+            let anterior = Date.now();
+            setInterval(() => {
+                const agora = Date.now();
+                const delta = Math.max(0, Math.min(agora - anterior, 60000));
+                anterior = agora;
+                if (audioElement.paused || audioElement.error || audioElement.readyState < 3 ||
+                    pausaIntencionalDaRadio || !volumePlayerAtual || (audioElement.muted && !spotAtual)) return;
+                let proximo;
+                for (const [id, item] of campanhasSpot) {
+                    if (!elegivelSpot(item.c, agora)) continue;
+                    item.falta -= Math.min(delta, agora - Number(item.c.inicio));
+                    if (item.falta <= 0 && (!proximo || item.falta < proximo.item.falta))
+                        proximo = { id, item };
+                }
+                if (proximo && !spotAtual) {
+                    proximo.item.falta = proximo.item.intervalo;
+                    reproduzirSpot(proximo.id, proximo.item.c);
+                }
+            }, 1000);
+            for (const evento of ['pause', 'error', 'ended', 'emptied'])
+                audioElement.addEventListener(evento, () => spotAtual?.cancelar());
+            window.addEventListener('pagehide', () => spotAtual?.cancelar());
+        }
+
+        function volumeSpot() {
+            const nivel = volumePlayerAtual / 100;
+            try { audioElement.volume = nivel * (spotAtual?.ganho ?? 1); } catch {}
+            if (spotAtual) {
+                try { spotAtual.midia.volume = nivel; } catch {}
             }
         }
 
-        function exibirModalVideoOuvinte(urlVideo, callbackFim) {
-            let modal = document.getElementById('modalVideoOuvinte');
-            if (!modal) {
-                modal = document.createElement('div');
-                modal.id = 'modalVideoOuvinte';
-                modal.style = "position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.9);display:flex;align-items:center;justify-content:center;z-index:9999;";
-                modal.innerHTML = `<video id='videoComercialPlayer' src='${urlVideo}' controls autoplay style='max-width:90%; max-height:90%;'></video>`;
-                document.body.appendChild(modal);
-                
-                const vid = document.getElementById('videoComercialPlayer');
-                vid.onended = () => {
-                    modal.remove();
-                    if (callbackFim) callbackFim();
-                };
+        function reproduzirSpot(id, campanha) {
+            const video = campanha.tipo === 'video';
+            const midia = document.createElement(video ? 'video' : 'audio');
+            let modal, timer, transicao, iniciado = false, finalizado = false;
+            const sessao = spotAtual = { midia, ganho: 1, cancelar: () => terminar(false, true) };
+            const mudoAntes = audioElement.muted;
+
+            function fade(destino, depois) {
+                clearInterval(transicao);
+                const inicio = Date.now(), de = sessao.ganho;
+                transicao = setInterval(() => {
+                    const parte = Math.min(1, Math.max(0, (Date.now() - inicio) / 400));
+                    sessao.ganho = de + (destino - de) * parte;
+                    volumeSpot();
+                    if (parte === 1) { clearInterval(transicao); depois(); }
+                }, 40);
             }
+            function liberar() {
+                clearInterval(transicao);
+                if (spotAtual !== sessao) return;
+                spotAtual = null;
+                audioElement.muted = mudoAntes;
+                volumeSpot();
+            }
+            function terminar(completo, imediato = false) {
+                if (finalizado) { if (imediato) liberar(); return; }
+                finalizado = true;
+                clearTimeout(timer);
+                clearInterval(transicao);
+                midia.pause();
+                modal?.remove();
+                midia.removeAttribute('src');
+                midia.load();
+                audioElement.muted = mudoAntes;
+                if (imediato || !completo) liberar();
+                else fade(1, liberar);
+                if (completo && iniciado) {
+                    set(ref(db, 'execucoesComerciais/' + id), increment(1))
+                        .catch(e => console.warn('Contagem não registrada', e.code));
+                }
+            }
+            function vigiar() {
+                clearTimeout(timer);
+                timer = setTimeout(() => terminar(false), 15000);
+            }
+            midia.onerror = () => terminar(false);
+            midia.onended = () => terminar(true);
+            midia.onplaying = () => { if (!finalizado) { iniciado = true; vigiar(); } };
+            let ultimo = 0;
+            midia.ontimeupdate = () => {
+                if (!finalizado && midia.currentTime > ultimo) { ultimo = midia.currentTime; vigiar(); }
+            };
+            midia.oncanplay = () => {
+                if (finalizado) return;
+                midia.oncanplay = null;
+                fade(0, () => {
+                    const atual = campanhasSpot.get(id)?.c;
+                    if (!elegivelSpot(atual, Date.now()) || atual.arquivoUrl !== campanha.arquivoUrl ||
+                        audioElement.paused || !volumePlayerAtual) return terminar(false);
+                    // O stream continua ao vivo: não disparar o mecanismo de reconexão.
+                    audioElement.muted = true;
+                    if (video) {
+                        modal = document.createElement('div');
+                        modal.id = 'modalVideoOuvinte';
+                        modal.style.cssText = 'position:fixed;inset:0;background:#000e;display:flex;align-items:center;justify-content:center;z-index:2147483647';
+                        midia.style.cssText = 'max-width:90%;max-height:90%';
+                        modal.appendChild(midia);
+                        document.body.appendChild(modal);
+                    }
+                    vigiar();
+                    try { midia.play().catch(() => terminar(false)); } catch { terminar(false); }
+                });
+            };
+            vigiar();
+            midia.playsInline = true;
+            midia.preload = 'auto';
+            midia.src = campanha.arquivoUrl;
+            midia.load();
         }
     </script>
     <div class="ludigins-overlay" id="ludiginsOverlay">
