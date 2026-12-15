@@ -1912,6 +1912,7 @@
     ====================================================== */
 
     import { db } from '../firebase-config.js';
+    import { exigirAdministrador, sairAdministrador } from './acesso-seguro.js';
 
     import {
         ref,
@@ -1953,21 +1954,8 @@
        LOGIN
     ====================================================== */
 
-    window.addEventListener('DOMContentLoaded', () => {
-
-        const adminLogado =
-            localStorage.getItem('adminLogado');
-
-        if (adminLogado !== 'true') {
-
-            alert(
-                "Acesso restrito! Faça login com a conta de Administrador."
-            );
-
-            window.location.href = "../index.html";
-
-            return;
-        }
+    window.addEventListener('DOMContentLoaded', async () => {
+        await exigirAdministrador();
 
         carregarVolumeAdminDoFirebase();
 
@@ -2008,6 +1996,7 @@
             // Garante o último volume escolhido antes de sair.
             await salvarVolumeAdminNoFirebase();
 
+            await sairAdministrador();
             localStorage.removeItem('adminLogado');
 
             window.location.href = "../index.html";
