@@ -1952,6 +1952,12 @@
         }
         .hidden { display: none !important; }
 
+        .ordem-az{display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer;font:600 13px/1.3 system-ui;color:#e2e8f0;min-height:44px;user-select:none}
+        .ordem-az input{appearance:none;-webkit-appearance:none;box-sizing:border-box;flex:none;width:44px;height:25px;border:1px solid #64748b;border-radius:20px;background:#475569;cursor:pointer;position:relative;margin:0;padding:0}
+        .ordem-az input::after{content:"";position:absolute;top:2px;left:2px;width:19px;height:19px;border-radius:50%;background:white;transition:transform .16s}
+        .ordem-az input:checked{background:#16975c;border-color:#34d399}
+        .ordem-az input:checked::after{transform:translateX(19px)}
+        .ordem-az input:focus-visible{outline:2px solid #c4b5fd;outline-offset:3px}
     </style>
 <style>
         .busca-radio-campo{display:flex;align-items:center;gap:9px;width:100%;box-sizing:border-box;min-height:44px;padding:9px 12px;margin-bottom:12px;border:1px solid #61508e;border-radius:12px;background:#10182b;color:#c4b5fd}
@@ -2028,6 +2034,7 @@
             <input id="buscaFavoritas" type="search" placeholder="Buscar nas minhas rádios…" aria-label="Buscar nas minhas rádios" aria-controls="centerRadiosGrid" autocomplete="off" spellcheck="false">
         </label>
         <p id="resultadoFavoritas" role="status" hidden></p>
+        <div style="display:flex;justify-content:center;margin:-8px 0 10px"><label class="ordem-az"><input type="checkbox" id="ordemAZ" role="switch" autocomplete="off">Organizar por ordem alfabética</label></div>
 
         <div class="banner-title">🎧 CURTA AQUI SUAS RÁDIOS PREFERIDAS</div>
 
@@ -2048,7 +2055,7 @@
             <!-- Coluna 2: Grid Central de Preferidas -->
             <div class="center-panel">
                 <h3>GERENCIAR SUAS RÁDIOS PREFERIDAS</h3>
-                <div style="font-size: 11px; color: #94a3b8; margin-bottom: 15px; text-align: center; font-weight: 600;">2. ARRASTE E SOLTE SOBRE OUTRO CARD PARA TROCAR DE LUGAR <span class="mobile-drag-hint">📱 No celular: segure o card por um instante e arraste</span></div>
+                <div id="dicaArraste" style="font-size: 11px; color: #94a3b8; margin-bottom: 15px; text-align: center; font-weight: 600;">2. ARRASTE E SOLTE SOBRE OUTRO CARD PARA TROCAR DE LUGAR <span class="mobile-drag-hint">📱 No celular: segure o card por um instante e arraste</span></div>
                 <div class="radios-grid-user" id="centerRadiosGrid"></div>
             </div>
 
@@ -2957,14 +2964,7 @@ function prepararLinkDireto(radio, pausar) {
             };
 
             registrar('play', async () => {
-                const radiosAtivasNoCentro =
-                    radiosFavoritasIds
-                        .map(id =>
-                            todasRadiosGlobal.find(
-                                r => r.id === id
-                            )
-                        )
-                        .filter(Boolean);
+                    const radiosAtivasNoCentro = favoritasEmOrdem();
 
                 try {
                     if (
@@ -3214,6 +3214,20 @@ function prepararLinkDireto(radio, pausar) {
         document.getElementById('buscaRadioNome').addEventListener('input', filtrarListaRadios);
         document.getElementById('buscaRadioNome').addEventListener('search', filtrarListaRadios);
 
+        const chaveOrdem = 'radiosAZ:ouvinte:' + chaveFirebaseUser;
+        const ordemAZ = document.getElementById('ordemAZ');
+        const compararNomes = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true, ignorePunctuation: true });
+        const compararRadios = (a,b) => compararNomes.compare((a.nome || '').trim(), (b.nome || '').trim());
+        try { ordemAZ.checked = localStorage.getItem(chaveOrdem) === '1'; } catch {}
+        ordemAZ.addEventListener('change', () => {
+            try { localStorage.setItem(chaveOrdem, ordemAZ.checked ? '1' : '0'); } catch {}
+            aplicarOrdem();
+        });
+        function favoritasEmOrdem() {
+            const favoritas = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
+            return ordemAZ.checked ? favoritas.sort(compararRadios) : favoritas;
+        }
+
         const buscaFavoritas = document.getElementById('buscaFavoritas');
         function filtrarFavoritas() {
             const termo = normalizarBuscaRadio(buscaFavoritas.value);
@@ -3270,8 +3284,15 @@ function prepararLinkDireto(radio, pausar) {
             }
 
             filtrarListaRadios();
+            aplicarOrdem();
+        }
+
+        function aplicarOrdem() {
+            document.getElementById('dicaArraste').hidden = ordemAZ.checked;
             centerRadiosGrid.innerHTML = "";
-            const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
+            const radiosAtivasNoCentro = favoritasEmOrdem();
+            indiceRadioAtual = radiosAtivasNoCentro.findIndex(r => r.id === ultimaRadioIdSalva);
+            document.getElementById('retroFreqDisplay').innerText = indiceRadioAtual < 0 ? 'FM --.-' : 'FM ' + String(indiceRadioAtual+1).padStart(2, '0') + '.0';
 
             if (radiosAtivasNoCentro.length === 0) {
                 filtrarFavoritas();
@@ -3287,7 +3308,7 @@ function prepararLinkDireto(radio, pausar) {
 
                 const card = document.createElement('div');
                 card.className = 'radio-card-user';
-                card.draggable = true;
+                card.draggable = !ordemAZ.checked;
                 card.dataset.id = radio.id;
                 card.dataset.nomeRadio = radio.nome || '';
                 card.style.setProperty('--card-bg', corCard);
@@ -3316,6 +3337,9 @@ function prepararLinkDireto(radio, pausar) {
                     e.stopPropagation();
                     abrirModalPincelOuvinte(radio.id, corCard, iconeCard);
                 });
+
+                centerRadiosGrid.appendChild(card);
+                if (ordemAZ.checked) return;
 
                 // Arrastar no computador (mouse)
                 card.addEventListener('dragstart', (e) => {
@@ -3350,7 +3374,7 @@ function prepararLinkDireto(radio, pausar) {
                 // Arrastar por toque no celular/tablet: exige pressionar e segurar
                 ativarArrastePorToque(card, radio.id);
 
-                centerRadiosGrid.appendChild(card);
+
             });
             filtrarFavoritas();
         }
@@ -3523,7 +3547,7 @@ function prepararLinkDireto(radio, pausar) {
 
         function tocarRadioPorObjeto(radio) {
             spotAtual?.cancelar();
-            const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
+            const radiosAtivasNoCentro = favoritasEmOrdem();
             indiceRadioAtual = radiosAtivasNoCentro.findIndex(r => r.id === radio.id);
             rádioAtivaNomeGlobal = radio.nome;
             pausaIntencionalDaRadio = false;
@@ -3590,7 +3614,7 @@ function prepararLinkDireto(radio, pausar) {
             if((acao==='play'&&audioElement.paused)||(acao==='stop'&&!audioElement.paused))btnPlayPause.click();
         };
         function proximaRadio() {
-            const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
+            const radiosAtivasNoCentro = favoritasEmOrdem();
             if (radiosAtivasNoCentro.length === 0) return;
             let proximo = indiceRadioAtual + 1;
             if (proximo >= radiosAtivasNoCentro.length) proximo = 0;
@@ -3598,7 +3622,7 @@ function prepararLinkDireto(radio, pausar) {
         }
 
         function radioAnterior() {
-            const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
+            const radiosAtivasNoCentro = favoritasEmOrdem();
             if (radiosAtivasNoCentro.length === 0) return;
             let anterior = indiceRadioAtual - 1;
             if (anterior < 0) anterior = radiosAtivasNoCentro.length - 1;
@@ -3606,7 +3630,7 @@ function prepararLinkDireto(radio, pausar) {
         }
 
         btnPlayPause.addEventListener('click', () => {
-            const radiosAtivasNoCentro = radiosFavoritasIds.map(id => todasRadiosGlobal.find(r => r.id === id)).filter(Boolean);
+            const radiosAtivasNoCentro = favoritasEmOrdem();
             if (audioElement.paused || audioElement.error || precisaToque) {
                 if (indiceRadioAtual === -1 && radiosAtivasNoCentro.length > 0) {
                     tocarRadioPorObjeto(radiosAtivasNoCentro[0]);
