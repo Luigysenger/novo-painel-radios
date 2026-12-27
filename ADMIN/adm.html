@@ -1978,7 +1978,7 @@
                 "Acesso restrito! Faça login com a conta de Administrador."
             );
 
-            window.location.href = "../index.html";
+            window.location.replace("../index.html?proximo=ADMIN%2Fadm.html");
 
             return;
         }
@@ -2024,7 +2024,8 @@
 
             localStorage.removeItem('adminLogado');
 
-            window.location.href = "../index.html";
+            if (localStorage.getItem('ultimoPainelRadios') === 'adm') localStorage.removeItem('ultimoPainelRadios');
+            window.location.replace("../index.html?sair=1");
 
         });
 

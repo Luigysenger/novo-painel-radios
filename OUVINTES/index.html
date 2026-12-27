@@ -2459,7 +2459,8 @@
             localStorage.removeItem('userId');
             localStorage.removeItem('usuarioEmail');
             localStorage.removeItem('sessaoOuvinteAtiva');
-            window.location.href = "../index.html";
+            if (localStorage.getItem('ultimoPainelRadios') === 'ouvinte') localStorage.removeItem('ultimoPainelRadios');
+            window.location.replace("../index.html?sair=1");
         });
 
         let todasRadiosGlobal = [];

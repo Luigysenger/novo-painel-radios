@@ -122,7 +122,7 @@
         <div id="secaoLogin">
             <div class="form-group">
                 <label>E-MAIL</label>
-                <input type="email" id="emailLogin" placeholder="seu@email.com" autocomplete="off">
+                <input type="email" id="emailLogin" placeholder="seu@email.com" autocomplete="username">
             </div>
 
             <div class="form-group">
@@ -130,6 +130,7 @@
                 <input type="password" id="senhaLogin" placeholder="••••••••" autocomplete="current-password">
             </div>
 
+            <p style="font-size:14px;color:#cbd5e1;margin:0 0 16px">Você continuará conectado neste aparelho até tocar em <strong>Sair</strong>.</p>
             <button id="btnLogin" class="btn-submit">ACESSAR PAINEL</button>
 
             <div class="actions-links">
@@ -219,9 +220,27 @@
                 : 'OUVINTES/index.html';
         }
 
+        function painelConectado() {
+            const params = new URLSearchParams(window.location.search);
+            // Um acesso direto a outro painel não deve abrir a conta errada.
+            if (params.has('proximo') || params.has('sair')) return null;
+            const ultimo = localStorage.getItem('ultimoPainelRadios');
+            const adm = localStorage.getItem('adminLogado') === 'true';
+            const nome = (localStorage.getItem('usuarioLogado') || '').trim();
+            const ouvinte = localStorage.getItem('sessaoOuvinteAtiva') === '1'
+                && nome && nome.toLowerCase() !== 'ouvinte_anonimo'
+                && (localStorage.getItem('usuarioEmail') || '').trim();
+            if (adm && (ultimo === 'adm' || (!ultimo && !ouvinte))) return 'ADMIN/adm.html';
+            if (ouvinte && (ultimo === 'ouvinte' || !ultimo)) return 'OUVINTES/index.html';
+            return null;
+        }
+
         window.addEventListener('DOMContentLoaded', () => {
-            inputEmail.value = "";
-            inputSenha.value = "";
+            const painel = painelConectado();
+            if (painel) {
+                window.location.replace(painel);
+                return;
+            }
 
             const linkCadastro = document.getElementById('linkCadastro');
             const proximo = new URLSearchParams(window.location.search).get('proximo');
@@ -245,6 +264,7 @@
             // ACESSO DIRETO DO ADMINISTRADOR APONTANDO PARA ADMIN/adm.html
             if (email === "senger.luigy@gmail.com" && senha === "104528") {
                 localStorage.setItem('adminLogado', 'true');
+                localStorage.setItem('ultimoPainelRadios', 'adm');
                 window.location.href = "ADMIN/adm.html";
                 return;
             }
@@ -263,6 +283,7 @@
                             localStorage.setItem('usuarioEmail', dados.email);
                             localStorage.setItem('usuarioKey', childSnapshot.key);
                             localStorage.setItem('sessaoOuvinteAtiva', '1');
+                            localStorage.setItem('ultimoPainelRadios', 'ouvinte');
                         }
                     });
 
