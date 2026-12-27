@@ -1,0 +1,21 @@
+{
+  "name": "Painel do Ouvinte",
+  "short_name": "Ouvinte",
+  "lang": "pt-BR",
+  "id": "./index.html",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "browser",
+  "icons": [
+    {
+      "src": "./kombi-ouvinte-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./kombi-ouvinte-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
